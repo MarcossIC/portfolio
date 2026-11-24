@@ -1,10 +1,12 @@
 import { inject, Injectable, OnDestroy, PLATFORM_ID } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { SmoothWheelService } from './smooth-wheel.service';
 
 @Injectable({ providedIn: 'root' })
 export class ScrollProgressService implements OnDestroy {
   private readonly platformId = inject(PLATFORM_ID);
   private readonly isBrowser = isPlatformBrowser(this.platformId);
+  private readonly smoothWheel = inject(SmoothWheelService);
 
   ngOnDestroy(): void {
     this.destroy();
@@ -37,6 +39,7 @@ export class ScrollProgressService implements OnDestroy {
   private animateScroll(getTarget: () => number, explicitDuration?: number): Promise<void> {
     if (!this.isBrowser) return Promise.resolve();
     this.cancelScroll?.();
+    this.smoothWheel.stop(); // a wheel glide in flight would fight this animation
 
     const jump = (top: number) => window.scrollTo({ top, left: 0, behavior: 'instant' });
 

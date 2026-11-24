@@ -12,6 +12,7 @@ import { ToastComponent } from '@app/components/organism/toast/toast.component';
 import { I18nService } from '@app/services/i18n.service';
 import { ScrollProgressBarComponent } from '@app/components/atoms/scroll-progress-bar/scroll-progress-bar.component';
 import { CustomCursorComponent } from '@app/components/atoms/custom-cursor/custom-cursor.component';
+import { SmoothWheelService } from '@app/services/smooth-wheel.service';
 
 @Component({
   selector: 'app-root',
@@ -29,6 +30,7 @@ import { CustomCursorComponent } from '@app/components/atoms/custom-cursor/custo
 })
 export class AppComponent {
   private readonly i18nService = inject(I18nService);
+  private readonly smoothWheel = inject(SmoothWheelService);
 
   constructor() {
     this.i18nService.loadDefaultLanguage();
@@ -36,6 +38,7 @@ export class AppComponent {
     // Detección de idioma por geolocalización solo en el browser, post-hydration
     afterNextRender(() => {
       this.i18nService.initializeLanguage();
+      this.smoothWheel.start();
     });
   }
 }
