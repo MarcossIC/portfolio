@@ -1,30 +1,8 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { ApplicationRef } from '@angular/core';
-import { gsap } from 'gsap';
 import { AtmosphereToggleComponent } from './atmosphere-toggle.component';
 import { AtmosphereService, ATMOS_STORAGE_KEY } from '@app/services/atmosphere.service';
 import { I18nService } from '@app/services/i18n.service';
-
-// A chainable GSAP timeline stub. Functions added via .add() (where commit()
-// lives) run immediately; onComplete fires when the timeline is created.
-vi.mock('gsap', () => {
-  const tl: Record<string, unknown> = {};
-  tl['to'] = vi.fn(() => tl);
-  tl['fromTo'] = vi.fn(() => tl);
-  tl['add'] = vi.fn((fn: () => void) => {
-    fn();
-    return tl;
-  });
-  return {
-    gsap: {
-      set: vi.fn(),
-      timeline: vi.fn((opts?: { onComplete?: () => void }) => {
-        opts?.onComplete?.();
-        return tl;
-      }),
-    },
-  };
-});
 
 describe('AtmosphereToggleComponent', () => {
   let fixture: ComponentFixture<AtmosphereToggleComponent>;
@@ -97,15 +75,17 @@ describe('AtmosphereToggleComponent (i18n)', () => {
   });
 });
 
-describe('AtmosphereToggleComponent (animated path)', () => {
+describe('AtmosphereToggleComponent (fallback wave, no View Transitions)', () => {
   let fixture: ComponentFixture<AtmosphereToggleComponent>;
   let service: AtmosphereService;
 
   const html = () => document.documentElement;
   const button = (): HTMLButtonElement =>
     (fixture.nativeElement as HTMLElement).querySelector('button')!;
+  const click = () => button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
   beforeEach(async () => {
+    vi.useFakeTimers();
     delete html().dataset['atmos'];
     localStorage.removeItem(ATMOS_STORAGE_KEY);
 
@@ -119,15 +99,14 @@ describe('AtmosphereToggleComponent (animated path)', () => {
   });
 
   // Overlays get relocated onto <body>; destroy the fixture so they don't pile up.
-  afterEach(() => fixture.destroy());
+  afterEach(() => {
+    fixture.destroy();
+    vi.useRealTimers();
+  });
 
-  // Fix (circular-reveal doc §3.3): overlays MUST live outside the header, which
-  // carries a view-transition-name that would otherwise lift them out of the root
-  // snapshot. Without this they animate in the header's group, not the reveal.
-  it('relocates the FX overlays onto <body>, out of the header VT group', async () => {
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
-    await fixture.whenStable();
+  // Overlays MUST live outside the header so they ride the root snapshot.
+  it('relocates the FX overlays onto <body>, out of the header', () => {
+    click();
 
     const ring = document.querySelector('.shock-ring');
     expect(ring).toBeTruthy();
@@ -135,94 +114,58 @@ describe('AtmosphereToggleComponent (animated path)', () => {
     expect((fixture.nativeElement as HTMLElement).contains(ring!)).toBe(false);
   });
 
-  // Fase 2.3 (§7.6): a plasma-trail circle must be wired into the FX (GSAP drives
-  // it), not just present in the DOM.
-  it('wires the plasma trail overlay into the shockwave FX', async () => {
-    vi.mocked(gsap.set).mockClear();
-    const plasma = (fixture.nativeElement as HTMLElement).querySelector('.shock-plasma');
-
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
-    await fixture.whenStable();
-
-    expect(plasma).toBeTruthy();
-    const drivesPlasma = vi.mocked(gsap.set).mock.calls.some(
-      ([target]) =>
-        target === plasma || (Array.isArray(target) && target.includes(plasma))
-    );
-    expect(drivesPlasma).toBe(true);
+  it('has no full-screen blended layers (plasma / bloom were the per-frame cost)', () => {
+    click();
+    expect(document.querySelector('.shock-plasma')).toBeNull();
+    expect(document.querySelector('.shock-bloom')).toBeNull();
   });
 
-  // Fase 2.2 (§7.1): the button punch hatches 6-8 particles from the orb.
-  it('hatches orb particles into the sparks container on the punch', async () => {
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
-    await fixture.whenStable();
-
-    // The sparks host is relocated onto <body>, so query the document, not the host.
-    const sparks = document.querySelector('.atmos-sparks');
-    const count = sparks?.querySelectorAll('span').length ?? 0;
-    expect(count).toBeGreaterThanOrEqual(6);
-    expect(count).toBeLessThanOrEqual(8);
-  });
-
-  // Regression: currentTarget must be captured before the `await import('gsap')`,
-  // otherwise it is null by the time the shockwave reads getBoundingClientRect().
-  it('commits the atmosphere through the shockwave without throwing', async () => {
+  it('commits the atmosphere mid-wave and unlocks once the wave ends', () => {
     const commitSpy = vi.spyOn(service, 'commit');
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    // flush the `await import('gsap')` microtask before asserting
-    await new Promise((r) => setTimeout(r, 10));
-    await fixture.whenStable();
+    click();
+    expect(commitSpy).not.toHaveBeenCalled();
 
+    vi.advanceTimersByTime(1000);
     expect(commitSpy).toHaveBeenCalledWith('ember');
     expect(service.atmos()).toBe('ember');
     expect(html().dataset['atmos']).toBe('ember');
+
+    click();
+    vi.advanceTimersByTime(1000);
+    expect(service.atmos()).toBe('nebula');
   });
 
-  // Regression (check-then-act race): `busy` must lock BEFORE the awaited GSAP
-  // import — otherwise a second click landing while the module is still loading
-  // (first-ever click: network/parse time) slips past the guard and starts a
-  // concurrent transition. The lock must engage in the synchronous prefix.
-  it('locks busy synchronously, before the GSAP import is awaited', async () => {
+  it('ignores clicks while a wave is running', () => {
+    const commitSpy = vi.spyOn(service, 'commit');
+    click();
+    click();
+    vi.advanceTimersByTime(1000);
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(service.atmos()).toBe('ember');
+  });
+
+  it('locks busy synchronously and needs no lazy-loaded animation library', () => {
     const cmp = fixture.componentInstance as unknown as {
-      toggle: (e: MouseEvent) => Promise<void>;
+      toggle: (e: MouseEvent) => void;
       busy: boolean;
     };
-    const event = { currentTarget: button() } as unknown as MouseEvent;
-
-    const pending = cmp.toggle(event);
-    // Still inside the import window: the guard must already be engaged.
+    cmp.toggle({ currentTarget: button() } as unknown as MouseEvent);
     expect(cmp.busy).toBe(true);
 
-    await pending;
-    await fixture.whenStable();
+    vi.advanceTimersByTime(1000);
     expect(service.atmos()).toBe('ember');
-    expect(cmp.busy).toBe(false); // and released once the transition settles
+    expect(cmp.busy).toBe(false);
   });
 
-  // Fase 0: if GSAP throws while building the timeline, `busy` must be released
-  // and the theme must still commit — otherwise the toggle locks for the session.
-  it('unlocks and commits even if GSAP throws while building the timeline', async () => {
-    vi.mocked(gsap.timeline).mockImplementationOnce(() => {
-      throw new Error('gsap boom');
+  it('still commits and unlocks if building the FX throws', () => {
+    const cmp = fixture.componentInstance as unknown as { runOverlayFX: () => void; busy: boolean };
+    vi.spyOn(cmp, 'runOverlayFX').mockImplementation(() => {
+      throw new Error('fx boom');
     });
-    const commitSpy = vi.spyOn(service, 'commit');
 
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
-    await fixture.whenStable();
-
-    // theme applied despite the failure
-    expect(commitSpy).toHaveBeenCalledWith('ember');
+    click();
     expect(service.atmos()).toBe('ember');
-
-    // busy released → a second click flips back (would be swallowed if still locked)
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
-    await fixture.whenStable();
-
-    expect(service.atmos()).toBe('nebula');
+    expect(cmp.busy).toBe(false);
   });
 });
 
@@ -319,6 +262,8 @@ describe('AtmosphereToggleComponent (view transition path)', () => {
     await fixture.whenStable();
 
     expect(addSpy).toHaveBeenCalledWith('vt-live');
+    // Removed in an idle slot after the reveal, not on its last frame.
+    await new Promise((r) => setTimeout(r, 600));
     expect(removeSpy).toHaveBeenCalledWith('vt-live');
     expect(html().classList.contains('vt-live')).toBe(false); // cleaned up
   });
@@ -339,51 +284,31 @@ describe('AtmosphereToggleComponent (view transition path)', () => {
   });
 });
 
-// Perf (P0-2): the FX must only animate compositor-friendly properties
-// (transform/opacity), never tween a custom property on <html> (document-wide
-// style invalidation), and go lighter on small / touch viewports.
+// Perf: the FX must only animate compositor-friendly properties (transform /
+// opacity) through WAAPI, never touch <html>'s style, and go lighter on small
+// / touch viewports.
 describe('AtmosphereToggleComponent (compositor-only FX)', () => {
   let fixture: ComponentFixture<AtmosphereToggleComponent>;
-  let flare: HTMLDivElement;
   let animateSpy: ReturnType<typeof vi.fn>;
   let originalAnimate: typeof Element.prototype.animate | undefined;
   const originalWidth = window.innerWidth;
 
   const button = (): HTMLButtonElement =>
     (fixture.nativeElement as HTMLElement).querySelector('button')!;
-
-  const click = async () => {
-    button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 10));
-    await fixture.whenStable();
-  };
-
-  /** Every target GSAP tweened through the (stubbed) timeline. */
-  const tweenCalls = () => {
-    const tl = vi.mocked(gsap.timeline).mock.results.at(-1)?.value as
-      | { to: ReturnType<typeof vi.fn>; fromTo: ReturnType<typeof vi.fn> }
-      | undefined;
-    return [...(tl?.to.mock.calls ?? []), ...(tl?.fromTo.mock.calls ?? [])];
-  };
+  const click = () => button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
   const setWidth = (w: number) =>
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: w });
 
   beforeEach(async () => {
+    vi.useFakeTimers();
     delete document.documentElement.dataset['atmos'];
     localStorage.removeItem(ATMOS_STORAGE_KEY);
-    vi.mocked(gsap.set).mockClear();
-    vi.mocked(gsap.timeline).mockClear();
 
     // jsdom has no WAAPI: stub it so we can inspect the keyframes.
     originalAnimate = Element.prototype.animate;
     animateSpy = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() }));
     Element.prototype.animate = animateSpy as unknown as typeof Element.prototype.animate;
-
-    // The cosmic background exposes this hook; the toggle animates its opacity.
-    flare = document.createElement('div');
-    flare.setAttribute('data-star-flare', '');
-    document.body.appendChild(flare);
 
     await TestBed.configureTestingModule({
       imports: [AtmosphereToggleComponent],
@@ -395,35 +320,15 @@ describe('AtmosphereToggleComponent (compositor-only FX)', () => {
 
   afterEach(() => {
     fixture.destroy();
-    flare.remove();
     if (originalAnimate) Element.prototype.animate = originalAnimate;
     else delete (Element.prototype as Partial<Element>).animate;
     setWidth(originalWidth);
+    vi.useRealTimers();
   });
 
-  it('never tweens a custom property on <html> (no document-wide style recalc per frame)', async () => {
-    await click();
+  it('animates only transform / opacity', () => {
+    click();
 
-    const touchesHtml = tweenCalls().some(([target]) => target === document.documentElement);
-    expect(touchesHtml).toBe(false);
-    const tweensStarBoost = tweenCalls().some((args) =>
-      args.slice(1).some((v) => v && typeof v === 'object' && '--star-boost' in v)
-    );
-    expect(tweensStarBoost).toBe(false);
-  });
-
-  it('never animates layout/paint properties of the overlays', async () => {
-    await click();
-
-    const forbidden = ['width', 'height', 'borderWidth', 'boxShadow', 'filter'];
-    // per-frame tweens (GSAP)
-    for (const args of tweenCalls()) {
-      for (const vars of args.slice(1)) {
-        if (!vars || typeof vars !== 'object') continue;
-        for (const key of forbidden) expect(vars).not.toHaveProperty(key);
-      }
-    }
-    // WAAPI keyframes: transform / opacity only
     expect(animateSpy).toHaveBeenCalled();
     for (const [keyframes] of animateSpy.mock.calls as [Keyframe[] | PropertyIndexedKeyframes][]) {
       const frames = Array.isArray(keyframes) ? keyframes : [keyframes];
@@ -435,33 +340,40 @@ describe('AtmosphereToggleComponent (compositor-only FX)', () => {
     }
   });
 
-  it('flares the star field by animating the opacity of [data-star-flare]', async () => {
-    await click();
-
-    const flareCalls = animateSpy.mock.contexts
-      .map((ctx, i) => ({ ctx, keyframes: animateSpy.mock.calls[i][0] as Keyframe[] }))
-      .filter(({ ctx }) => ctx === flare);
-    expect(flareCalls.length).toBe(1);
-    expect(flareCalls[0].keyframes.every((k) => Object.keys(k).every((p) => p !== 'filter'))).toBe(
-      true
-    );
-    expect(flareCalls[0].keyframes.some((k) => k['opacity'] === 1)).toBe(true);
+  it('never animates <html> outside a View Transition', () => {
+    click();
+    expect(animateSpy.mock.contexts).not.toContain(document.documentElement);
   });
 
-  it('uses the lighter FX on small viewports: no plasma layer at all', async () => {
+  it('drives the ring, the punch, the flash and the button', () => {
+    click();
+    const contexts = animateSpy.mock.contexts;
+    expect(contexts).toContain(document.querySelector('.shock-ring'));
+    expect(contexts).toContain(document.querySelector('.shock-punch'));
+    expect(contexts).toContain(document.querySelector('.shock-flash'));
+    expect(contexts).toContain(button());
+  });
+
+  it('hatches orb particles on desktop', () => {
+    click();
+    const count = document.querySelector('.atmos-sparks')?.querySelectorAll('span').length ?? 0;
+    expect(count).toBeGreaterThanOrEqual(6);
+    expect(count).toBeLessThanOrEqual(8);
+  });
+
+  it('uses the lighter FX on small viewports: no sparks, the ring still runs', () => {
     setWidth(390);
-    const plasma = (fixture.nativeElement as HTMLElement).querySelector('.shock-plasma');
+    click();
+    expect(document.querySelector('.atmos-sparks')?.querySelectorAll('span').length).toBe(0);
+    expect(animateSpy.mock.contexts).toContain(document.querySelector('.shock-ring'));
+  });
 
-    await click();
-
-    const plasmaSet = vi.mocked(gsap.set).mock.calls.some(
-      ([target]) => target === plasma || (Array.isArray(target) && target.includes(plasma))
-    );
-    expect(plasmaSet).toBe(false);
-    expect(animateSpy.mock.contexts).not.toContain(plasma);
-    // still a delightful feedback: the ring and the flare run
-    const ring = document.querySelector('.shock-ring');
-    expect(animateSpy.mock.contexts).toContain(ring);
-    expect(animateSpy.mock.contexts).toContain(flare);
+  it('hides the overlays and clears the sparks once the wave is over', () => {
+    click();
+    vi.advanceTimersByTime(1500);
+    for (const sel of ['.shock-ring', '.shock-punch', '.shock-flash']) {
+      expect(document.querySelector<HTMLElement>(sel)!.style.display).toBe('none');
+    }
+    expect(document.querySelector('.atmos-sparks')?.children.length).toBe(0);
   });
 });

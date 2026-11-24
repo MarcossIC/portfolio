@@ -266,16 +266,3 @@ export function shouldRebake(
   if (prev.w !== next.w) return true;
   return !touch && prev.h !== next.h;
 }
-
-/**
- * Star-flare texture as one CSS background (one raster, then the toggle only
- * animates its opacity on the compositor). A white core + soft halo per star.
- */
-export function flareBackground(stars: Star[]): string {
-  return stars
-    .map((s) => {
-      const r = round2(s.size * 2.4 + 1.5);
-      return `radial-gradient(circle ${r}px at ${s.x}% ${s.y}%, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.35) 35%, rgba(255,255,255,0) 100%)`;
-    })
-    .join(',');
-}

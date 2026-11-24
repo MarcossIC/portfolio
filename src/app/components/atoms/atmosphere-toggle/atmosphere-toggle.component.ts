@@ -16,13 +16,11 @@ import { I18nService } from '@app/services/i18n.service';
 import { ATMOSPHERE } from '@constants/appConst';
 import { isLiteViewport } from '@atoms/cosmic-background/cosmic-background.utils';
 
-type GsapApi = typeof import('gsap').gsap;
-type GsapTimeline = ReturnType<GsapApi['timeline']>;
-
-/** Center + reach of the shockwave, measured once from the button. */
+/** Center + reach of the wave, measured once from the button. */
 interface Wavefront {
   cx: number;
   cy: number;
+  /** Distance from the center to the farthest viewport corner. */
   maxD: number;
 }
 
@@ -40,30 +38,51 @@ const SHOCK_COLORS: Record<Atmos, string> = {
 
 /** Id of the injected <style> that governs the View Transition. */
 const VT_STYLE_ID = 'ml-vt-style';
-/** Wavefront duration — clip-path (WAAPI) and ring (GSAP) share it. */
-const WAVE_S = 1.1;
-/** Easing paired across engines: cubic-bezier(0.215,0.61,0.355,1) === power3.out. */
-const WAVE_EASING = 'cubic-bezier(0.215, 0.61, 0.355, 1)';
-/** Orb-hatch particles emitted on the punch (§7.1). */
-const SPARK_COUNT = 8;
-/** Shorter wave for small / touch viewports (clip and ring stay in sync). */
-const LITE_WAVE_S = 0.8;
+/** Class on <html> that freezes every CSS transition while the wave runs. */
+export const VT_LIVE_CLASS = 'vt-live';
+
+/** Reveal duration (ms): desktop / small or touch viewports. */
+const WAVE_MS = 720;
+const LITE_WAVE_MS = 560;
+/**
+ * The reveal and the ring share this curve so the ring rides the clip edge.
+ * A quick but not abrupt start and a short tail: with power3.out the circle
+ * spent half the time crawling over the far corner, which read as "slow".
+ */
+const WAVE_EASING = 'cubic-bezier(0.45, 0, 0.15, 1)';
+const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const EASE_IN = 'cubic-bezier(0.55, 0.085, 0.68, 0.53)';
+/** The clip overshoots the farthest corner a little so the edge fully leaves the screen. */
+const CLIP_OVERSHOOT = 1.04;
 /**
  * The ring is authored once per click at 1/RING_OVERSCALE of its final diameter
- * and then ONLY scaled (compositor). A transform also scales the border/glow, so
- * the authored size keeps their apparent thickness close to the old
- * width/borderWidth tween in the visible part of the wave.
+ * and then ONLY scaled (compositor). Rastered once at a mid size, it stays crisp
+ * enough at both ends while its texture stays small.
  */
 const RING_OVERSCALE = 3;
-/** Visual diameter the ring is born at (as before). */
-const RING_START_PX = 14;
-/** Fixed authoring sizes (CSS) of the other FX layers — scaled, never resized. */
-const BLOOM_PX = 256;
-const PLASMA_PX = 512;
-/** GSAP eases as cubic-béziers for WAAPI. */
-const EASE_POWER2_OUT = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)';
-const EASE_POWER2_IN = 'cubic-bezier(0.55, 0.085, 0.68, 0.53)';
+/** Visual diameter the ring is born at. */
+const RING_START_PX = 16;
+/** Fixed authoring sizes (CSS) of the local FX layers — scaled, never resized. */
+const PUNCH_PX = 64;
+const FLASH_PX = 220;
+/** Orb-hatch particles emitted on the punch. */
+const SPARK_COUNT = 8;
+/** Fallback route (no View Transitions): the theme snaps at this fraction of the wave. */
+const FALLBACK_COMMIT_AT = 0.3;
 
+/**
+ * Performance contract (60 fps):
+ * - No full-screen FX layers. The only large layer is the ring, a thin border
+ *   rastered once and then scaled. The old plasma/bloom/star-flare layers each
+ *   covered the whole viewport (the bloom with mix-blend-mode), so every frame
+ *   the compositor blended 4–5 screens of pixels on top of the live snapshot.
+ * - Only transform/opacity animate, all through WAAPI (compositor thread), so
+ *   the wave keeps running even while the main thread restyles the new theme.
+ *   No GSAP: nothing to download on the first click, and no per-frame JS.
+ * - While the reveal runs, every CSS transition is frozen (.vt-live), so the
+ *   theme change does not start dozens of main-thread color transitions that
+ *   repaint buttons, cards and the page background on every frame.
+ */
 @Component({
   standalone: true,
   selector: 'atmosphere-toggle',
@@ -81,20 +100,9 @@ export class AtmosphereToggleComponent {
   private readonly appRef = inject(ApplicationRef);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
 
-  constructor() {
-    // Fix 4: warm the GSAP chunk in idle time so the first click doesn't stall
-    // waiting on its download/parse before anything (not even the commit) starts.
-    if (this.isBrowser) {
-      const preload = () => void import('gsap').catch(() => {});
-      if ('requestIdleCallback' in window) requestIdleCallback(preload);
-      else setTimeout(preload, 2000);
-    }
-  }
-
   private readonly ring = viewChild.required<ElementRef<HTMLDivElement>>('ring');
   private readonly punch = viewChild.required<ElementRef<HTMLDivElement>>('punch');
-  private readonly plasma = viewChild.required<ElementRef<HTMLDivElement>>('plasma');
-  private readonly bloom = viewChild.required<ElementRef<HTMLDivElement>>('bloom');
+  private readonly flash = viewChild.required<ElementRef<HTMLDivElement>>('flash');
   private readonly sparks = viewChild.required<ElementRef<HTMLDivElement>>('sparks');
 
   protected readonly atmos = this.atmosphere.atmos;
@@ -112,16 +120,21 @@ export class AtmosphereToggleComponent {
 
   private busy = false;
   private overlaysRelocated = false;
-  /** WAAPI animations of the current wave (compositor-driven transform/opacity). */
+  /** WAAPI animations of the current wave. */
   private fx: Animation[] = [];
+  private timers: ReturnType<typeof setTimeout>[] = [];
 
-  protected async toggle(event: MouseEvent): Promise<void> {
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.cancelFx();
+      this.document.documentElement.classList.remove(VT_LIVE_CLASS);
+    });
+  }
+
+  protected toggle(event: MouseEvent): void {
     if (this.busy) return;
 
     const next: Atmos = this.atmos() === 'ember' ? 'nebula' : 'ember';
-
-    // Capture the button synchronously: event.currentTarget is nulled out by
-    // the browser once the handler yields at the first `await` below.
     const btn = event.currentTarget as HTMLElement | null;
 
     // No DOM → instant swap, no wavefront.
@@ -130,47 +143,27 @@ export class AtmosphereToggleComponent {
       return;
     }
 
-    // Lock BEFORE the awaited import: on the first-ever click the GSAP chunk may
-    // still be downloading, and a rapid second click during that window would
-    // slip past the guard above and start a concurrent transition.
     this.busy = true;
-
-    let gsap: GsapApi;
     try {
-      gsap = (await import('gsap')).gsap;
+      // MUST happen before startViewTransition: the overlays have to be part of
+      // the root snapshot (see ensureOverlaysAtBody).
+      this.ensureOverlaysAtBody();
+      const wf = this.wavefront(btn);
+      if (this.supportsViewTransitions()) this.revealTransition(btn, next, wf);
+      else this.fallbackWave(btn, next, wf);
     } catch {
-      this.busy = false;
-      this.atmosphere.commit(next);
-      return;
-    }
-
-    // MUST happen before startViewTransition: an element with a view-transition-name
-    // (our header) lifts its whole subtree out of ::view-transition(root). If the
-    // overlays stayed inside the header they'd animate in the header's group, not
-    // ride the root reveal. Relocating them to <body> keeps them in the root snapshot.
-    this.ensureOverlaysAtBody();
-    const wf = this.wavefront(btn);
-
-    // Preferred route: physical circular reveal via the View Transitions API.
-    // Fallback: shockwave with a mid-wave token commit. Either way, a build
-    // failure must still commit the theme and release the lock.
-    try {
-      if (this.supportsViewTransitions()) {
-        this.revealTransition(gsap, btn, next, wf);
-      } else {
-        this.shockwave(gsap, btn, next, wf, () => (this.busy = false));
-      }
-    } catch {
-      this.atmosphere.commit(next);
+      // The FX are enhancement only: the theme must still switch and unlock.
+      this.document.documentElement.classList.remove(VT_LIVE_CLASS);
+      if (this.atmos() !== next) this.atmosphere.commit(next);
       this.busy = false;
     }
   }
 
   /**
-   * Move the FX overlays out of the header (a named VT group) and onto <body>,
-   * once. They keep their emulated-encapsulation attributes, so the scoped CSS
-   * still matches from anywhere; being position:fixed, their on-screen spot is
-   * unchanged. Angular no longer owns them under the host → remove on destroy.
+   * Move the FX overlays out of the header and onto <body>, once. They keep
+   * their emulated-encapsulation attributes, so the scoped CSS still matches;
+   * being position:fixed, their on-screen spot is unchanged. Angular no longer
+   * owns them under the host → remove them on destroy.
    */
   private ensureOverlaysAtBody(): void {
     if (this.overlaysRelocated) return;
@@ -179,8 +172,7 @@ export class AtmosphereToggleComponent {
     const nodes = [
       this.ring().nativeElement,
       this.punch().nativeElement,
-      this.plasma().nativeElement,
-      this.bloom().nativeElement,
+      this.flash().nativeElement,
       this.sparks().nativeElement,
     ];
     nodes.forEach((node) => this.document.body.appendChild(node));
@@ -192,11 +184,13 @@ export class AtmosphereToggleComponent {
     const rect = btn.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
     const maxD = Math.max(
       Math.hypot(cx, cy),
-      Math.hypot(window.innerWidth - cx, cy),
-      Math.hypot(cx, window.innerHeight - cy),
-      Math.hypot(window.innerWidth - cx, window.innerHeight - cy)
+      Math.hypot(w - cx, cy),
+      Math.hypot(cx, h - cy),
+      Math.hypot(w - cx, h - cy)
     );
     return { cx, cy, maxD };
   }
@@ -208,103 +202,7 @@ export class AtmosphereToggleComponent {
     );
   }
 
-  /**
-   * Preferred route. The old theme's pixels freeze on screen; the new theme is
-   * revealed inside a circle that grows from the button — a physical wavefront,
-   * not a global crossfade. The overlay FX (ring/bloom/flare) ride inside the
-   * revealed area because they live at <body> level (see ensureOverlaysAtBody)
-   * and so render live in ::view-transition-new(root), clipped by the reveal.
-   */
-  private revealTransition(
-    gsap: GsapApi,
-    btn: HTMLElement,
-    next: Atmos,
-    wf: Wavefront
-  ): void {
-    this.ensureVtStyle();
-
-    const lite = this.isLite();
-    const waveS = lite ? LITE_WAVE_S : WAVE_S;
-    const ringDiameter = wf.maxD * 2 * 1.05 * 0.97; // hug the clip edge (clip ×1.05, ring ×0.97)
-    const flash = () => {
-      // The overlay is pure enhancement — never let it break the swap.
-      try {
-        this.runOverlayFX(gsap, btn, next, wf, ringDiameter, waveS, lite);
-      } catch {
-        /* noop */
-      }
-    };
-
-    const html = this.document.documentElement;
-    // Fix 2: the reveal IS the animation. Suppress the atmos elements' own 0.7s CSS
-    // transitions during the VT so every pixel inside the circle shows the FINAL
-    // theme — otherwise the wave edge shows a half-interpolated, washed-out color.
-    html.classList.add('vt-live');
-
-    const start = (
-      this.document as unknown as { startViewTransition: StartViewTransition }
-    ).startViewTransition;
-    // The callback must be synchronous and minimal: commit, then force a sync render
-    // (Fix 3) so signal-driven views reflect the new theme BEFORE the new snapshot
-    // is captured — same trick Angular's withViewTransitions uses.
-    const vt = start.call(this.document, () => {
-      this.atmosphere.commit(next);
-      this.appRef.tick();
-    });
-
-    vt.ready.then(
-      () => {
-        this.animateClip(wf, waveS);
-        flash();
-      },
-      // Snapshot capture failed: theme already committed in the callback, still flash.
-      () => flash()
-    );
-
-    vt.finished.finally(() => {
-      html.classList.remove('vt-live');
-      this.busy = false;
-    });
-  }
-
-  /** Expanding clip-path over the NEW snapshot — this is what "reveals" the theme. */
-  private animateClip(wf: Wavefront, waveS: number): void {
-    try {
-      this.document.documentElement.animate(
-        {
-          clipPath: [
-            `circle(0px at ${wf.cx}px ${wf.cy}px)`,
-            `circle(${wf.maxD * 1.05}px at ${wf.cx}px ${wf.cy}px)`,
-          ],
-        },
-        {
-          duration: waveS * 1000,
-          easing: WAVE_EASING,
-          pseudoElement: '::view-transition-new(root)',
-        }
-      );
-    } catch {
-      // WAAPI/pseudo-element unsupported — the VT still swaps, just without the clip.
-    }
-  }
-
-  /** Fallback route: no View Transitions, so the token snap is scheduled mid-wave. */
-  private shockwave(
-    gsap: GsapApi,
-    btn: HTMLElement,
-    next: Atmos,
-    wf: Wavefront,
-    done: () => void
-  ): void {
-    const lite = this.isLite();
-    const waveS = lite ? LITE_WAVE_S : WAVE_S;
-    const ringDiameter = wf.maxD * 2 * 1.08; // no clip to hug — just cover the screen
-    const tl = this.runOverlayFX(gsap, btn, next, wf, ringDiameter, waveS, lite, done);
-    // Commit at ~1/3 of the wave so the color snap reads as caused by the shockwave.
-    tl.add(() => this.atmosphere.commit(next), 0.34);
-  }
-
-  /** Small or touch viewport → lighter FX (no plasma, no blend, shorter wave). */
+  /** Small or touch viewport → shorter wave, no sparks. */
   private isLite(): boolean {
     const win = this.document.defaultView;
     if (!win) return false;
@@ -312,194 +210,229 @@ export class AtmosphereToggleComponent {
   }
 
   /**
-   * Ring + bloom explode from the button and the starfield flares. Shared by both
-   * routes; the caller decides the ring's final diameter and (fallback only) when
-   * to commit. Returns the timeline so callers can hang extra steps on it.
-   *
-   * Perf contract: every layer is authored ONCE per click (one style write) and
-   * then only `transform`/`opacity` change, through WAAPI, so the compositor runs
-   * the wave even while the main thread recalculates the new theme. GSAP keeps the
-   * button punch, the sparks and the overall timing/cleanup.
+   * Preferred route. The old theme's pixels freeze on screen; the new theme is
+   * revealed inside a circle that grows from the button, with a thin glowing
+   * ring riding its edge.
+   */
+  private revealTransition(btn: HTMLElement, next: Atmos, wf: Wavefront): void {
+    this.ensureVtStyle();
+
+    const lite = this.isLite();
+    const waveMs = lite ? LITE_WAVE_MS : WAVE_MS;
+    const html = this.document.documentElement;
+    const start = (this.document as unknown as { startViewTransition: StartViewTransition })
+      .startViewTransition;
+
+    // The callback is synchronous and minimal. .vt-live goes on in the SAME
+    // style pass as the theme (one document-wide recalc, not two), so no color
+    // transition starts: every pixel inside the circle shows the final theme.
+    // appRef.tick() renders the signal-driven views before the new snapshot.
+    const vt = start.call(this.document, () => {
+      html.classList.add(VT_LIVE_CLASS);
+      this.atmosphere.commit(next);
+      this.appRef.tick();
+    });
+
+    const fx = () => {
+      try {
+        this.animateClip(wf, waveMs);
+        this.runOverlayFX(btn, next, wf, waveMs, lite);
+      } catch {
+        /* FX are enhancement only */
+      }
+    };
+    // Snapshot capture failed → the theme is already committed; still play the FX.
+    vt.ready.then(fx, fx);
+
+    vt.finished.finally(() => {
+      this.busy = false;
+      // Dropping .vt-live restyles the whole document once. Do it when the
+      // main thread is idle instead of on the first frame after the reveal.
+      this.whenIdle(() => {
+        if (!this.busy) html.classList.remove(VT_LIVE_CLASS);
+      });
+    });
+  }
+
+  /** Expanding clip-path over the NEW snapshot — this is what reveals the theme. */
+  private animateClip(wf: Wavefront, waveMs: number): void {
+    const r = wf.maxD * CLIP_OVERSHOOT;
+    this.document.documentElement.animate(
+      {
+        clipPath: [
+          `circle(0px at ${wf.cx}px ${wf.cy}px)`,
+          `circle(${r}px at ${wf.cx}px ${wf.cy}px)`,
+        ],
+      },
+      {
+        duration: waveMs,
+        easing: WAVE_EASING,
+        pseudoElement: '::view-transition-new(root)',
+      }
+    );
+  }
+
+  /**
+   * Fallback route (no View Transitions): the ring sweeps the screen and the
+   * theme snaps a third of the way in, then the regular 0.6–0.7s CSS color
+   * transitions blend it.
+   */
+  private fallbackWave(btn: HTMLElement, next: Atmos, wf: Wavefront): void {
+    const lite = this.isLite();
+    const waveMs = lite ? LITE_WAVE_MS : WAVE_MS;
+    this.runOverlayFX(btn, next, wf, waveMs, lite);
+    this.later(() => this.atmosphere.commit(next), waveMs * FALLBACK_COMMIT_AT);
+    this.later(() => (this.busy = false), waveMs);
+  }
+
+  /**
+   * Ring + punch + local flash + sparks. Every layer gets ONE style write per
+   * click (position/color) and then only transform/opacity animate via WAAPI.
    */
   private runOverlayFX(
-    gsap: GsapApi,
     btn: HTMLElement,
     next: Atmos,
     wf: Wavefront,
-    ringDiameter: number,
-    waveS: number,
-    lite: boolean,
-    onComplete?: () => void
-  ): GsapTimeline {
+    waveMs: number,
+    lite: boolean
+  ): void {
     const ring = this.ring().nativeElement;
     const punch = this.punch().nativeElement;
-    const plasma = this.plasma().nativeElement;
-    const bloom = this.bloom().nativeElement;
-    const flare = this.document.querySelector<HTMLElement>('[data-star-flare]');
+    const flash = this.flash().nativeElement;
     const color = SHOCK_COLORS[next];
-    const coverScale = (px: number) => (wf.maxD * 2 * 1.08) / px;
-    const ringBase = ringDiameter / RING_OVERSCALE;
-    const layers = lite ? [ring, punch, bloom] : [ring, punch, plasma, bloom];
-    /** Seconds on the reference (desktop) wave → ms on this wave. */
-    const ms = (s: number) => (s / WAVE_S) * waveS * 1000;
 
     this.cancelFx();
-    gsap.set(layers, { display: 'block', left: wf.cx, top: wf.cy });
-    gsap.set(ring, {
-      width: ringBase,
-      height: ringBase,
-      marginLeft: -ringBase / 2,
-      marginTop: -ringBase / 2,
-      borderColor: color,
-      boxShadow: `0 0 22px 3px ${color}, 0 0 9px 1px #fff`,
-    });
-    gsap.set(punch, { borderColor: color, boxShadow: `0 0 26px 5px ${color}, 0 0 12px 2px #fff` });
-    gsap.set(bloom, {
-      transform: `scale(${coverScale(BLOOM_PX)})`,
-      background: `radial-gradient(circle, ${color} 0%, transparent 60%)`,
-      // Desktop keeps ONE blended layer for <1s (bright UI stays bright under the
-      // flash); lite composites it normally.
-      mixBlendMode: lite ? 'normal' : 'screen',
-    });
-    if (!lite) {
-      gsap.set(plasma, {
-        background: `conic-gradient(from 0deg, transparent 0deg, ${color} 60deg, transparent 140deg, ${color} 220deg, transparent 300deg)`,
+
+    // Final ring diameter hugs the clip edge (slightly inside so its glow shows).
+    const ringDiameter = wf.maxD * CLIP_OVERSHOOT * 2 * 0.985;
+    const ringBase = Math.round(ringDiameter / RING_OVERSCALE);
+    const place = (el: HTMLElement, size: number) =>
+      Object.assign(el.style, {
+        display: 'block',
+        left: `${wf.cx}px`,
+        top: `${wf.cy}px`,
+        width: `${size}px`,
+        height: `${size}px`,
+        marginLeft: `${-size / 2}px`,
+        marginTop: `${-size / 2}px`,
       });
-    }
 
-    const tl = gsap.timeline({
-      onComplete: () => {
-        this.cancelFx();
-        gsap.set(layers, { display: 'none' });
-        this.sparks().nativeElement.replaceChildren(); // safety net if a tween was cut short
-        onComplete?.();
-      },
-    });
+    place(ring, ringBase);
+    ring.style.borderColor = color;
+    ring.style.boxShadow = `0 0 14px 1px ${color}, inset 0 0 10px 0 ${color}`;
 
-    // 1. Button punch + orb hatch riding on it
-    tl.to(btn, { scale: 0.8, duration: 0.12, ease: 'power2.in' }, 0)
-      .to(btn, { scale: 1, duration: 0.55, ease: 'elastic.out(1, 0.5)' }, 0.12);
-    this.orbHatch(gsap, btn, next, tl);
-    // Keep the timeline alive for the whole wave (cleanup runs after the WAAPI layers).
-    tl.to({}, { duration: waveS }, 0);
+    place(punch, PUNCH_PX);
+    punch.style.borderColor = color;
+    punch.style.boxShadow = `0 0 22px 4px ${color}, 0 0 10px 2px #fff`;
 
-    // 2. Main ring: born at 14px, scaled to the wavefront edge, fades late
+    place(flash, FLASH_PX);
+    flash.style.background = `radial-gradient(circle, ${color} 0%, transparent 65%)`;
+
+    // 1. Ring riding the reveal edge; fades over the last part of the sweep.
     this.animate(
       ring,
       [{ transform: `scale(${RING_START_PX / ringBase})` }, { transform: `scale(${RING_OVERSCALE})` }],
-      { duration: ms(WAVE_S), easing: WAVE_EASING }
+      { duration: waveMs, easing: WAVE_EASING }
     );
     this.animate(
       ring,
-      [{ opacity: 1 }, { opacity: 1, offset: 0.62 / 1.04, easing: EASE_POWER2_IN }, { opacity: 0 }],
-      { duration: ms(1.04) }
+      [{ opacity: 1 }, { opacity: 1, offset: 0.55, easing: EASE_IN }, { opacity: 0 }],
+      { duration: waveMs }
     );
 
-    // 2b. Punch ring: the thick, bright birth of the wave that the scaled ring
-    // can't show while tiny (its border scales down with it).
-    this.animate(punch, [{ transform: 'scale(0.22)' }, { transform: 'scale(4.5)' }], {
-      duration: ms(0.5),
-      easing: WAVE_EASING,
+    // 2. Punch: the thick, bright birth of the wave at the button.
+    const punchMs = Math.round(waveMs * 0.6);
+    this.animate(punch, [{ transform: 'scale(0.25)' }, { transform: 'scale(3.2)' }], {
+      duration: punchMs,
+      easing: EASE_OUT,
     });
-    this.animate(punch, [{ opacity: 1, easing: EASE_POWER2_IN }, { opacity: 0 }], { duration: ms(0.5) });
+    this.animate(punch, [{ opacity: 1 }, { opacity: 0 }], { duration: punchMs, easing: EASE_IN });
 
-    // 3. Bloom flash (small gradient texture scaled up: a smooth gradient
-    // upscales invisibly, and the old blur(8px) on it was imperceptible)
-    const bloomPeak = lite ? 0.4 : 0.55;
+    // 3. Local flash around the button (small texture, normal compositing).
     this.animate(
-      bloom,
+      flash,
       [
-        { opacity: 0, easing: EASE_POWER2_OUT },
-        { opacity: bloomPeak, offset: 0.18 / 0.95 },
-        { opacity: bloomPeak, offset: 0.2 / 0.95, easing: EASE_POWER2_IN },
-        { opacity: 0 },
+        { transform: 'scale(0.4)', opacity: 0 },
+        { transform: 'scale(1)', opacity: lite ? 0.45 : 0.6, offset: 0.25 },
+        { transform: 'scale(1.6)', opacity: 0 },
       ],
-      { duration: ms(0.95), delay: ms(0.02) }
+      { duration: punchMs, easing: EASE_OUT }
     );
 
-    // 3b. Plasma trail: faint conic texture that spins across the wave (§7.6).
-    // Desktop only; normal compositing (at 8% over a dark void, screen ≈ normal).
-    if (!lite) {
-      const s = coverScale(PLASMA_PX);
-      this.animate(
-        plasma,
-        [{ transform: `scale(${s}) rotate(0deg)` }, { transform: `scale(${s}) rotate(90deg)` }],
-        { duration: ms(WAVE_S), easing: 'linear' }
-      );
-      this.animate(
-        plasma,
-        [
-          { opacity: 0 },
-          { opacity: 0, offset: 0.04 / 1.1, easing: EASE_POWER2_OUT },
-          { opacity: 0.08, offset: 0.26 / 1.1 },
-          { opacity: 0.08, offset: 0.6 / 1.1, easing: EASE_POWER2_IN },
-          { opacity: 0 },
-        ],
-        { duration: ms(1.1) }
-      );
-    }
-
-    // 4. Starfield flare: opacity of a pre-rastered halo layer owned by the
-    // cosmic background (replaces tweening --star-boost on <html>).
+    // 4. Button press: squash then a small overshoot. Composited (transform only).
     this.animate(
-      flare,
+      btn,
       [
-        { opacity: 0 },
-        { opacity: 0, offset: 0.12 / 1.1, easing: EASE_POWER2_OUT },
-        { opacity: 1, offset: 0.5 / 1.1, easing: EASE_POWER2_IN },
-        { opacity: 0 },
+        { transform: 'scale(1)' },
+        { transform: 'scale(0.82)', offset: 0.2 },
+        { transform: 'scale(1.08)', offset: 0.6 },
+        { transform: 'scale(1)' },
       ],
-      { duration: ms(1.1) }
+      { duration: 520, easing: 'ease-out' }
     );
 
-    return tl;
+    // 5. Orb hatch.
+    if (!lite) this.orbHatch(btn, color);
+
+    // Hide the layers once the wave is over so they cost nothing at rest.
+    this.later(() => {
+      this.cancelFx();
+      [ring, punch, flash].forEach((el) => (el.style.display = 'none'));
+      this.sparks().nativeElement.replaceChildren();
+    }, waveMs + 40);
   }
 
   /** WAAPI with a no-op fallback (old engines / jsdom): the FX is enhancement only. */
-  private animate(el: Element | null, keyframes: Keyframe[], options: KeyframeAnimationOptions): void {
-    if (!el || typeof el.animate !== 'function') return;
+  private animate(el: Element | null, keyframes: Keyframe[], options: KeyframeAnimationOptions): Animation | null {
+    if (!el || typeof el.animate !== 'function') return null;
     try {
-      this.fx.push(el.animate(keyframes, options));
+      const a = el.animate(keyframes, options);
+      this.fx.push(a);
+      return a;
     } catch {
-      /* noop */
+      return null;
     }
   }
 
   private cancelFx(): void {
     this.fx.forEach((a) => a.cancel());
     this.fx = [];
+    this.timers.forEach((t) => clearTimeout(t));
+    this.timers = [];
+  }
+
+  private later(fn: () => void, ms: number): void {
+    this.timers.push(setTimeout(fn, ms));
+  }
+
+  private whenIdle(fn: () => void): void {
+    const win = this.document.defaultView as (Window & typeof globalThis) | null;
+    if (win && 'requestIdleCallback' in win) win.requestIdleCallback(fn, { timeout: 500 });
+    else setTimeout(fn, 120);
   }
 
   /**
-   * §7.1 — Orb eclosion. On the punch, fling SPARK_COUNT tiny motes out of the
-   * orb in the destination color. Nodes are created inline-styled (encapsulation
-   * can't reach runtime nodes), animated on the shared timeline, and each removes
-   * itself when its tween ends. Cost: zero outside the click.
+   * Orb eclosion: fling SPARK_COUNT tiny motes out of the orb in the destination
+   * color. Inline-styled (encapsulation can't reach runtime nodes); each one is
+   * a composited WAAPI transform/opacity animation and removes itself at the end.
    */
-  private orbHatch(
-    gsap: GsapApi,
-    btn: HTMLElement,
-    next: Atmos,
-    tl: GsapTimeline
-  ): void {
+  private orbHatch(btn: HTMLElement, color: string): void {
     const orb = (btn.querySelector('.atmos-orb') as HTMLElement | null) ?? btn;
     const rect = orb.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const color = SHOCK_COLORS[next];
     const host = this.sparks().nativeElement;
+    host.replaceChildren();
 
     for (let i = 0; i < SPARK_COUNT; i++) {
       const size = 3 + Math.random(); // 3–4px
       const spark = this.document.createElement('span');
       Object.assign(spark.style, {
-        position: 'fixed',
-        left: `${cx}px`,
-        top: `${cy}px`,
+        position: 'absolute',
+        left: `${cx - size / 2}px`,
+        top: `${cy - size / 2}px`,
         width: `${size}px`,
         height: `${size}px`,
-        marginLeft: `${-size / 2}px`,
-        marginTop: `${-size / 2}px`,
         borderRadius: '50%',
         background: color,
         boxShadow: `0 0 6px 1px ${color}`,
@@ -507,32 +440,29 @@ export class AtmosphereToggleComponent {
       host.appendChild(spark);
 
       const angle = (i / SPARK_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
-      const dist = 18 + Math.random() * 12; // 18–30px
-      tl.to(
+      const dist = 18 + Math.random() * 14; // 18–32px
+      const anim = this.animate(
         spark,
-        {
-          x: Math.cos(angle) * dist,
-          y: Math.sin(angle) * dist,
-          opacity: 0,
-          duration: 0.5 + Math.random() * 0.2,
-          ease: 'power2.out',
-          onComplete: () => spark.remove(),
-        },
-        0.12 // fire with the punch
+        [
+          { transform: 'translate(0, 0)', opacity: 1 },
+          {
+            transform: `translate(${Math.cos(angle) * dist}px, ${Math.sin(angle) * dist}px)`,
+            opacity: 0,
+          },
+        ],
+        { duration: 480 + Math.random() * 180, delay: 90, easing: EASE_OUT, fill: 'backwards' }
       );
+      if (anim) anim.onfinish = () => spark.remove();
     }
   }
 
   /**
    * Inject (once) the stylesheet that governs the View Transition: kill the
-   * browser's default 0.25s root crossfade so our clip-path owns the reveal.
+   * browser's default root crossfade so our clip-path owns the reveal.
    *
-   * NOTE: we deliberately DON'T give the header a view-transition-name. Doing so
-   * lifts the whole header (logo, nav, toggle, CTA) out of the root snapshot into
-   * its own group with its own crossfade — so it would NOT ride the wave (it'd
-   * change color on a 0.4s fade desynced from the ring born under it). Only
-   * re-introduce it if a real backdrop-filter flicker appears, and then match the
-   * group's duration to the wave (1.1s), not 0.4s.
+   * We deliberately DON'T give the header a view-transition-name: it would be
+   * lifted out of the root snapshot into its own crossfading group and would
+   * not ride the wave.
    */
   private ensureVtStyle(): void {
     const doc = this.document;

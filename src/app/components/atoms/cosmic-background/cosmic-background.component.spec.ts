@@ -42,14 +42,6 @@ describe('CosmicBackgroundComponent', () => {
     expect(field.getAttribute('style') ?? '').not.toContain('filter');
   });
 
-  it('exposes the star-flare hook for the atmosphere toggle, hidden at rest', () => {
-    const flare = host().querySelector<HTMLElement>('[data-star-flare]');
-    expect(flare).toBeTruthy();
-    const layers = flare!.querySelectorAll<HTMLElement>('.star-flare-layer');
-    expect(layers).toHaveLength(2);
-    expect(layers[0].style.backgroundImage).toContain('radial-gradient');
-  });
-
   it('keeps the live CSS stack until a bake succeeds (jsdom has no canvas)', () => {
     expect(host().classList.contains('is-baked')).toBe(false);
     expect(host().querySelector('.nebula-img')).toBeTruthy();

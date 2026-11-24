@@ -97,12 +97,6 @@
   opacity: 1;
 }
 
-/* During the View Transition the circular reveal IS the animation: show the
-   final theme instantly inside the circle (mirrors the global .vt-live rule). */
-:host-context(.vt-live) .bake--ember {
-  transition-duration: 0s;
-}
-
 /* ---------- Stars ---------- */
 /* No `filter` here: a filter on the container of 80 animated children forced
    the whole field to re-raster every frame. */
@@ -125,25 +119,10 @@
   );
 }
 
-/* Shockwave flare: static texture, opacity animated by the atmosphere toggle. */
-.star-flare {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.star-flare-layer {
-  position: absolute;
-  inset: 0;
-  background-repeat: no-repeat;
-}
-
-/* Lite viewports: smaller star budget (the extra stars and their flare halos
+/* Lite viewports: smaller star budget (the extra stars
    are display:none → no layer, no animation). */
 @media (max-width: 767px), (pointer: coarse) {
-  .star--extra,
-  .star-flare-layer--extra {
+  .star--extra {
     display: none;
   }
 }

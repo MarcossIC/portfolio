@@ -16,7 +16,6 @@ import {
   PARALLAX_TAU_MS,
   bakeScale,
   buildStars,
-  flareBackground,
   isLiteViewport,
   parallaxTarget,
   shouldRebake,
@@ -65,8 +64,6 @@ export class CosmicBackgroundComponent {
 
   /** Seeded → SSR and client agree on every star. */
   protected readonly stars = buildStars();
-  protected readonly flareCore = flareBackground(this.stars.filter((s) => !s.extra));
-  protected readonly flareExtra = flareBackground(this.stars.filter((s) => s.extra));
 
   /** Both atmospheres baked → the blended live stack leaves the render tree. */
   protected readonly baked = signal(false);
