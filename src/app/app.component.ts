@@ -1,9 +1,5 @@
 
-import {
-  Component,
-  afterNextRender,
-  inject,
-} from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { FooterComponent } from '@organism/footer/footer.component';
 import { HeaderComponent } from '@organism/header/header.component';
@@ -32,10 +28,5 @@ export class AppComponent {
 
   constructor() {
     this.i18nService.loadDefaultLanguage();
-
-    // Detección de idioma por geolocalización solo en el browser, post-hydration
-    afterNextRender(() => {
-      this.i18nService.initializeLanguage();
-    });
   }
 }

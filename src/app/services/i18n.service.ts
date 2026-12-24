@@ -1,7 +1,6 @@
 import { Injectable, signal, computed, inject, PLATFORM_ID } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Language, LocalizedConstants, SupportedLanguage, ConstantType } from '@app/models/i18n.model';
-import { defaultCountries } from '../../constants/countries';
 import { constants } from '@constants/index';
 import { isPlatformBrowser } from '@angular/common';
 
@@ -48,37 +47,20 @@ export class I18nService {
   public readonly hasConstants = computed(() => this._constants() !== null);
 
   /**
-   * Carga las constantes del idioma por defecto (español) sin detección geolocalizada.
-   * Seguro para SSR y browser. Debe llamarse antes de initializeLanguage().
+   * Carga las constantes del idioma inicial: el guardado y, si no hay, el del navegador.
+   * Síncrono para que los textos ya salgan en ese idioma al hidratar.
    */
   public loadDefaultLanguage(): void {
     if (this._constants()) return;
 
     const savedLanguage = this.getSavedLanguage();
-    const language = (savedLanguage && this.isValidLanguage(savedLanguage)) ? savedLanguage : 'es';
+    const language = (savedLanguage && this.isValidLanguage(savedLanguage)) ? savedLanguage : this.browserLanguage();
 
     const constants = this.loadLanguageConstantsSync(language);
     if (constants) {
       this._currentLanguage.set(language);
       this._constants.set(constants);
     }
-  }
-
-  /**
-   * Inicializa el idioma basándose en la preferencia guardada o detección geolocalizada.
-   * Debe ejecutarse solo en el browser (dentro de afterNextRender).
-   */
-  public async initializeLanguage(): Promise<void> {
-    const savedLanguage = this.getSavedLanguage();
-
-    if (savedLanguage && this.isValidLanguage(savedLanguage)) {
-      await this.setLanguage(savedLanguage);
-      return;
-    }
-
-    // Detectar basado en la ubicación (solo browser)
-    const detectedLanguage = await this.detectLanguageByLocation();
-    await this.setLanguage(detectedLanguage);
   }
 
   /**
@@ -115,67 +97,11 @@ export class I18nService {
     }
   }
 
-  /**
-   * Detecta el idioma basado en la ubicación del usuario
-   */
-  private async detectLanguageByLocation(): Promise<SupportedLanguage> {
-    try {
-      const locationData = await this.fetchLocationData();
-      if (locationData?.country) {
-        const detectedLanguage = this.getLanguageFromCountryCode(locationData.country);
-        return detectedLanguage;
-      }
-    } catch (error) {
-      console.warn('Error al detectar idioma por ubicación:', error);
-    }
+  private browserLanguage(): SupportedLanguage {
+    if (!this.isBrowser()) return 'es';
 
-    // Fallback a inglés si no se puede detectar
-    return 'en';
-  }
-
-  /**
-   * Hace fetch a la API de ipinfo.io para obtener datos de ubicación
-   */
-  private async fetchLocationData(): Promise<{ country?: string } | null> {
-    try {
-      const response = await fetch('https://ipinfo.io/json?token=6378a34c5dd63c');
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const data = await response.json();
-      return data;
-    } catch (error) {
-      console.warn('Error al obtener datos de ubicación:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Obtiene el idioma soportado basado en el código de país
-   */
-  private getLanguageFromCountryCode(countryCode: string): SupportedLanguage {
-    try {
-      // Buscar el país en el array de países
-      const country = defaultCountries.find(c => c.alpha2Code === countryCode);
-
-      if (!country || !('lang' in country) || !country.lang || country.lang.length === 0) {
-        return 'en';
-      }
-      const supportedLanguages: SupportedLanguage[] = ['es', 'en'];
-      const countryLanguages = Array.isArray(country.lang) ? country.lang : [country.lang];
-
-      for (const lang of countryLanguages) {
-        if (supportedLanguages.includes(lang as SupportedLanguage)) {
-          return lang as SupportedLanguage;
-        }
-      }
-
-      // Si no hay coincidencias, usar inglés por defecto
-      return 'en';
-    } catch (error) {
-      console.warn('Error al procesar código de país:', error);
-      return 'en';
-    }
+    const spoken = navigator.languages.map(tag => tag.split('-')[0]);
+    return spoken.find((code): code is SupportedLanguage => this.isValidLanguage(code)) ?? 'en';
   }
 
   /**
