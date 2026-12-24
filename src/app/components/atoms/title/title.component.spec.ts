@@ -1,6 +1,6 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { TitleComponent } from './title.component';
-import { ComponentRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ComponentRef } from '@angular/core';
 
 describe('TitleComponent', () => {
   let component: TitleComponent;
@@ -32,5 +32,30 @@ describe('TitleComponent', () => {
     const h2: HTMLElement = fixture.nativeElement.querySelector('h2');
     expect(h2.classList.contains('bg-clip-text')).toBe(false);
     expect(h2.classList.contains('text-transparent')).toBe(false);
+  });
+});
+
+@Component({
+  imports: [TitleComponent],
+  template: `
+    <app-title name="Experiencia Profesional" titleID="career">
+      <span>Experiencia</span>
+      <span class="title-accent">Profesional</span>
+    </app-title>
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class TwoWordTitleHost {}
+
+describe('TitleComponent with a plain word and an accent word', () => {
+  // Without the space there is no line-break opportunity either: the title becomes one
+  // unbreakable word, wider than a phone screen.
+  it('separates the two words with a space', () => {
+    const fixture = TestBed.createComponent(TwoWordTitleHost);
+    fixture.detectChanges();
+
+    const h2: HTMLElement = fixture.nativeElement.querySelector('h2');
+
+    expect(h2.textContent?.trim()).toBe('Experiencia Profesional');
   });
 });
