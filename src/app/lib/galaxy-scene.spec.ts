@@ -2,7 +2,6 @@ import {
   approach,
   createQualityGovernor,
   createFrameStep,
-  createStillFrame,
   createVsyncEstimator,
   frameDelta,
   framingFor,
@@ -1136,44 +1135,5 @@ describe('shouldRedrawOnResize', () => {
   it('does not draw after a failure or a dispose', () => {
     expect(shouldRedrawOnResize({ ...base, broken: true })).toBe(false);
     expect(shouldRedrawOnResize({ ...base, disposed: true })).toBe(false);
-  });
-});
-
-describe('createStillFrame', () => {
-  function still() {
-    let ready = false;
-    const draw = vi.fn();
-    const frame = createStillFrame({ ready: () => ready, draw });
-    return { frame, draw, becomeReady: () => (ready = true) };
-  }
-
-  it('draws a single frame however many times it is asked', () => {
-    const { frame, draw, becomeReady } = still();
-    becomeReady();
-
-    for (let i = 0; i < 5; i++) frame.flush();
-
-    expect(draw).toHaveBeenCalledTimes(1);
-  });
-
-  it('holds the frame until the scene can present it', () => {
-    const { frame, draw, becomeReady } = still();
-    frame.flush();
-    expect(draw).not.toHaveBeenCalled();
-
-    becomeReady();
-    frame.flush();
-    expect(draw).toHaveBeenCalledTimes(1);
-  });
-
-  it('draws once more when the picture goes stale (resize, atmosphere)', () => {
-    const { frame, draw, becomeReady } = still();
-    becomeReady();
-    frame.flush();
-
-    frame.invalidate();
-    frame.flush();
-
-    expect(draw).toHaveBeenCalledTimes(2);
   });
 });

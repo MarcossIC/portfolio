@@ -15,9 +15,11 @@ const settle = async (fixture: ComponentFixture<unknown>) => {
   await fixture.whenStable();
 };
 
+const isLive = (fixture: ComponentFixture<unknown>) =>
+  (fixture.nativeElement as HTMLElement).classList.contains('is-live');
+
 describe('HeroGalaxyComponent', () => {
   let fixture: ComponentFixture<HeroGalaxyComponent>;
-  let failed: number;
 
   const cleanup = vi.fn();
   const createGalaxyScene = vi.fn<GalaxySceneFactory>(() => cleanup);
@@ -31,17 +33,17 @@ describe('HeroGalaxyComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(HeroGalaxyComponent);
-    fixture.componentInstance.failed.subscribe(() => failed++);
     await settle(fixture);
   };
 
   const mountWithScene = () => mount(async () => createGalaxyScene);
 
   beforeEach(() => {
-    failed = 0;
     cleanup.mockClear();
     createGalaxyScene.mockClear().mockReturnValue(cleanup);
   });
+
+  afterEach(() => document.documentElement.removeAttribute('data-atmos'));
 
   it('should create', async () => {
     await mountWithScene();
@@ -59,20 +61,31 @@ describe('HeroGalaxyComponent', () => {
 
     expect(createGalaxyScene).toHaveBeenCalledTimes(1);
     expect(createGalaxyScene).toHaveBeenCalledWith(fixture.nativeElement, expect.any(Object));
-    expect(failed).toBe(0);
+    expect(isLive(fixture)).toBe(false);
   });
 
-  it.each([
-    { accelerated: true, still: false },
-    { accelerated: false, still: true },
-  ])('asks for a still scene: $still when accelerated is $accelerated', async ({ accelerated, still }) => {
-    TestBed.overrideProvider(GraphicsCapabilityService, { useValue: { accelerated } });
-    await mountWithScene();
+  // The image already is the whole picture there: ~130 KB of engine would buy one frame.
+  it('never loads the 3D engine without hardware acceleration', async () => {
+    TestBed.overrideProvider(GraphicsCapabilityService, { useValue: { accelerated: false } });
+    const loader = vi.fn(async () => createGalaxyScene);
 
-    expect(createGalaxyScene).toHaveBeenCalledWith(
-      fixture.nativeElement,
-      expect.objectContaining({ still })
-    );
+    await mount(loader);
+
+    expect(loader).not.toHaveBeenCalled();
+    expect(isLive(fixture)).toBe(false);
+  });
+
+  // Left behind the scene, the image shows as a second galaxy as soon as the arms turn.
+  it('hides the image in either atmosphere once the scene is live', async () => {
+    await mountWithScene();
+    createGalaxyScene.mock.calls[0][1]!.onFirstFrame!();
+    await settle(fixture);
+    const opacityOf = (image: string) =>
+      getComputedStyle(fixture.nativeElement.querySelector(`.image--${image}`)).opacity;
+
+    expect(opacityOf('nebula')).toBe('0');
+    document.documentElement.setAttribute('data-atmos', 'ember');
+    expect(opacityOf('ember')).toBe('0');
   });
 
   // No leaks: renderer, geometry and listeners must go down with the view.
@@ -84,16 +97,17 @@ describe('HeroGalaxyComponent', () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
-  // null = no WebGL context. The hero swaps back to the CSS orbit rings.
-  it('emits failed when the scene reports no WebGL support', async () => {
+  // null = no WebGL context.
+  it('keeps the image when the scene reports no WebGL support', async () => {
     createGalaxyScene.mockReturnValue(null);
 
     await mountWithScene();
 
-    expect(failed).toBe(1);
+    expect(createGalaxyScene).toHaveBeenCalledTimes(1);
+    expect(isLive(fixture)).toBe(false);
   });
 
-  it('emits failed when the scene throws instead of returning', async () => {
+  it('keeps the image when the scene throws instead of returning', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     createGalaxyScene.mockImplementation(() => {
       throw new Error('WebGL boom');
@@ -101,18 +115,18 @@ describe('HeroGalaxyComponent', () => {
 
     await mountWithScene();
 
-    expect(failed).toBe(1);
+    expect(isLive(fixture)).toBe(false);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
 
   // A chunk that never arrives (offline, CDN hiccup) must not leave the hero empty.
-  it('emits failed when the three.js chunk cannot be loaded', async () => {
+  it('keeps the image when the three.js chunk cannot be loaded', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     await mount(() => Promise.reject(new Error('chunk load error')));
 
-    expect(failed).toBe(1);
+    expect(isLive(fixture)).toBe(false);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -129,10 +143,9 @@ describe('HeroGalaxyComponent', () => {
 
 // The scene can create a context and still never show a frame (a compile that
 // never settles, a lost context, a program that fails to link). The component
-// owns the fallback decision: no frame in time, or a reported failure → `failed`.
+// owns the fallback decision: no frame in time, or a reported failure → back to the image.
 describe('HeroGalaxyComponent (first-frame watchdog)', () => {
   let fixture: ComponentFixture<HeroGalaxyComponent>;
-  let failed: number;
   let hooks: GalaxySceneHooks | undefined;
   const cleanup = vi.fn();
   const createGalaxyScene = vi.fn<GalaxySceneFactory>((_host, h) => {
@@ -152,7 +165,6 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
       providers: [{ provide: GALAXY_SCENE_LOADER, useValue: loader }],
     }).compileComponents();
     fixture = TestBed.createComponent(HeroGalaxyComponent);
-    fixture.componentInstance.failed.subscribe(() => failed++);
     await flush();
   };
 
@@ -161,7 +173,6 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    failed = 0;
     hooks = undefined;
     cleanup.mockClear();
     createGalaxyScene.mockClear();
@@ -179,10 +190,20 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
     expect(hooks?.onFailure).toEqual(expect.any(Function));
   });
 
-  it('emits failed and releases the scene when no frame shows up in time', async () => {
+  it('hands over from the image once the scene presents its first frame', async () => {
+    await mount();
+    expect(isLive(fixture)).toBe(false);
+
+    hooks!.onFirstFrame!();
+    await flush();
+
+    expect(isLive(fixture)).toBe(true);
+  });
+
+  it('keeps the image and releases the scene when no frame shows up in time', async () => {
     await mount();
     await vi.advanceTimersByTimeAsync(FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(1);
+    expect(isLive(fixture)).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(cleanup).toHaveBeenCalledTimes(1);
     // Destroying afterwards must not release it twice.
@@ -193,8 +214,8 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
   it('stays quiet once the first frame is presented', async () => {
     await mount();
     hooks!.onFirstFrame!();
-    await vi.advanceTimersByTimeAsync(10 * FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(0);
+    await flush(10 * FIRST_FRAME_TIMEOUT_MS);
+    expect(isLive(fixture)).toBe(true);
     expect(cleanup).not.toHaveBeenCalled();
   });
 
@@ -203,10 +224,10 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
     await mount();
     hooks!.onActiveChange!(false);
     await vi.advanceTimersByTimeAsync(10 * FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(0);
+    expect(cleanup).not.toHaveBeenCalled();
     hooks!.onActiveChange!(true);
     await vi.advanceTimersByTimeAsync(FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(1);
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
   // createScene builds geometry and, without KHR_parallel_shader_compile, links the
@@ -220,10 +241,10 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
     });
     await mount();
     await vi.advanceTimersByTimeAsync(FIRST_FRAME_TIMEOUT_MS - 100);
-    expect(failed).toBe(0);
+    expect(cleanup).not.toHaveBeenCalled();
     hooks!.onFirstFrame!();
     await vi.advanceTimersByTimeAsync(10 * FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
     expect(cleanup).not.toHaveBeenCalled();
   });
 
@@ -235,7 +256,7 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
     });
     await mount();
     await vi.advanceTimersByTimeAsync(FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
@@ -249,26 +270,31 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
     });
     await mount();
     await vi.advanceTimersByTimeAsync(10 * FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(0);
+    expect(cleanup).not.toHaveBeenCalled();
     hooks!.onActiveChange!(true);
     await vi.advanceTimersByTimeAsync(FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(1);
-  });
-
-  it('emits failed when the scene reports a failure (context lost, shader link error)', async () => {
-    await mount();
-    hooks!.onFirstFrame!();
-    hooks!.onFailure!('context lost');
-    expect(failed).toBe(1);
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
-  it('emits failed only once', async () => {
+  it('keeps the image when the scene fails', async () => {
+    await mount();
+    hooks!.onFirstFrame!();
+    await flush();
+    expect(isLive(fixture)).toBe(true);
+
+    hooks!.onFailure!('context lost');
+    await flush();
+
+    expect(isLive(fixture)).toBe(false);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up only once', async () => {
     await mount();
     hooks!.onFailure!('context lost');
     hooks!.onFailure!('shader');
     await vi.advanceTimersByTimeAsync(10 * FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(1);
+    expect(cleanup).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -276,7 +302,7 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
     await mount();
     fixture.destroy();
     await vi.advanceTimersByTimeAsync(10 * FIRST_FRAME_TIMEOUT_MS);
-    expect(failed).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
@@ -290,7 +316,6 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
     release(createGalaxyScene);
     await vi.advanceTimersByTimeAsync(10 * FIRST_FRAME_TIMEOUT_MS);
     expect(createGalaxyScene).not.toHaveBeenCalled();
-    expect(failed).toBe(0);
     expect(warn).not.toHaveBeenCalled();
   });
 });
@@ -300,20 +325,19 @@ describe('HeroGalaxyComponent (first-frame watchdog)', () => {
 describe('HeroGalaxyComponent (real scene, no WebGL)', () => {
   it('falls back through the real galaxy-scene module when WebGL is missing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    let failed = 0;
 
     await TestBed.configureTestingModule({ imports: [HeroGalaxyComponent] }).compileComponents();
     const fixture = TestBed.createComponent(HeroGalaxyComponent);
-    fixture.componentInstance.failed.subscribe(() => failed++);
     fixture.detectChanges();
 
     // The real chunk is three.js: give the dynamic import room to resolve.
-    for (let i = 0; i < 100 && failed === 0; i++) {
+    for (let i = 0; i < 100 && warn.mock.calls.length === 0; i++) {
       await new Promise((r) => setTimeout(r, 20));
     }
     await fixture.whenStable();
 
-    expect(failed).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(isLive(fixture)).toBe(false);
     expect(() => fixture.destroy()).not.toThrow();
     warn.mockRestore();
   });

@@ -88,7 +88,7 @@ describe('CORE_GLOW.alphaTest', () => {
   });
 });
 
-// The hero falls back to the CSS orbits when no frame shows up in time. A compile
+// The hero keeps its image when no frame shows up in time. A compile
 // that never reports "ready" must start the loop (compile on first frame) well
 // before that watchdog gives up on it.
 describe('LOOP.compileTimeoutMs', () => {
