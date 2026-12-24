@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 // Type-only: erased at compile time, so three.js never leaks into this chunk.
 import type { createGalaxyScene } from '@app/lib/galaxy-scene';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 import { createFrameWatchdog, type FrameWatchdog } from './frame-watchdog';
 
 export type GalaxySceneFactory = typeof createGalaxyScene;
@@ -68,6 +69,7 @@ export class HeroGalaxyComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
   private readonly loadScene = inject(GALAXY_SCENE_LOADER);
+  private readonly graphics = inject(GraphicsCapabilityService);
 
   private destroyed = false;
   private hasFailed = false;
@@ -94,6 +96,7 @@ export class HeroGalaxyComponent {
         let active = true;
         let presented = false;
         const release = createScene(this.host.nativeElement, {
+          still: !this.graphics.accelerated,
           onFirstFrame: () => {
             presented = true;
             this.watchdog?.frame();

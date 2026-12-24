@@ -1,5 +1,6 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { CosmicBackgroundComponent } from './cosmic-background.component';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 import { STAR_COUNT_DESKTOP, STAR_COUNT_MOBILE } from './cosmic-background.utils';
 
 describe('CosmicBackgroundComponent', () => {
@@ -42,11 +43,6 @@ describe('CosmicBackgroundComponent', () => {
     expect(field.getAttribute('style') ?? '').not.toContain('filter');
   });
 
-  it('keeps the live CSS stack until a bake succeeds (jsdom has no canvas)', () => {
-    expect(host().classList.contains('is-baked')).toBe(false);
-    expect(host().querySelector('.nebula-img')).toBeTruthy();
-  });
-
   it('pauses the infinite animations while the tab is hidden', async () => {
     const setHidden = (hidden: boolean) => {
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
@@ -64,5 +60,48 @@ describe('CosmicBackgroundComponent', () => {
     expect(host().classList.contains('is-paused')).toBe(false);
 
     delete (document as unknown as Record<string, unknown>)['hidden'];
+  });
+});
+
+describe('CosmicBackgroundComponent (software rendering)', () => {
+  let fixture: ComponentFixture<CosmicBackgroundComponent>;
+
+  afterEach(() => {
+    fixture.destroy();
+    vi.unstubAllGlobals();
+  });
+
+  async function mountAndMoveMouse(accelerated: boolean): Promise<HTMLElement> {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    await TestBed.configureTestingModule({
+      imports: [CosmicBackgroundComponent],
+      providers: [{ provide: GraphicsCapabilityService, useValue: { accelerated } }],
+    }).compileComponents();
+    fixture = TestBed.createComponent(CosmicBackgroundComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 0, clientY: 0 }));
+    frames.splice(0).forEach((cb) => cb(16));
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  const drift = (host: HTMLElement) =>
+    host.querySelector<HTMLElement>('.parallax-layer')!.style.transform;
+
+  it('keeps the background still without hardware acceleration', async () => {
+    const host = await mountAndMoveMouse(false);
+
+    expect(drift(host)).toBe('');
+    expect(host.classList.contains('is-paused')).toBe(true);
+  });
+
+  it('drifts with the mouse and animates with hardware acceleration', async () => {
+    const host = await mountAndMoveMouse(true);
+
+    expect(drift(host)).toContain('translate3d');
+    expect(host.classList.contains('is-paused')).toBe(false);
   });
 });

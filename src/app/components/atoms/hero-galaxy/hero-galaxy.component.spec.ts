@@ -6,6 +6,7 @@ import {
   HeroGalaxyComponent,
   type GalaxySceneFactory,
 } from './hero-galaxy.component';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 
 /** afterNextRender + the awaited loader both resolve off the microtask queue. */
 const settle = async (fixture: ComponentFixture<unknown>) => {
@@ -59,6 +60,19 @@ describe('HeroGalaxyComponent', () => {
     expect(createGalaxyScene).toHaveBeenCalledTimes(1);
     expect(createGalaxyScene).toHaveBeenCalledWith(fixture.nativeElement, expect.any(Object));
     expect(failed).toBe(0);
+  });
+
+  it.each([
+    { accelerated: true, still: false },
+    { accelerated: false, still: true },
+  ])('asks for a still scene: $still when accelerated is $accelerated', async ({ accelerated, still }) => {
+    TestBed.overrideProvider(GraphicsCapabilityService, { useValue: { accelerated } });
+    await mountWithScene();
+
+    expect(createGalaxyScene).toHaveBeenCalledWith(
+      fixture.nativeElement,
+      expect.objectContaining({ still })
+    );
   });
 
   // No leaks: renderer, geometry and listeners must go down with the view.

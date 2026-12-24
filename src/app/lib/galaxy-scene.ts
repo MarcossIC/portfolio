@@ -188,6 +188,30 @@ export function createFrameStep(deps: FrameStepDeps) {
   };
 }
 
+export interface StillFrameDeps {
+  /** The scene can present now: shaders settled, on screen, tab visible. */
+  ready(): boolean;
+  draw(): void;
+}
+
+/**
+ * Drawing policy for software rendering: one frame, and another only after
+ * something made it stale. Every WebGL frame there costs the CPU a full redraw.
+ */
+export function createStillFrame(deps: StillFrameDeps) {
+  let stale = true;
+  return {
+    invalidate(): void {
+      stale = true;
+    },
+    flush(): void {
+      if (!stale || !deps.ready()) return;
+      stale = false;
+      deps.draw();
+    },
+  };
+}
+
 export interface ResizeRedrawState {
   /** `fit()` reallocated the drawing buffer (an absorbed change leaves it alone). */
   readonly resized: boolean;
@@ -597,6 +621,11 @@ export interface GalaxySceneHooks {
   onFailure?(reason: string): void;
 }
 
+export interface GalaxySceneOptions extends GalaxySceneHooks {
+  /** Pose the galaxy in one frame instead of animating it (see `createStillFrame`). */
+  readonly still?: boolean;
+}
+
 /**
  * Spiral galaxy particle field for the hero section. Every tunable value lives
  * in `galaxy-scene.config.ts`; this module is only the mechanism.
@@ -606,10 +635,11 @@ export interface GalaxySceneHooks {
  * zoneless app. Only import this from the browser — it touches `window` at call time.
  *
  * @param container element the canvas is appended to; it drives size and visibility
- * @param hooks first-frame, activity and failure reports (see `GalaxySceneHooks`)
+ * @param options `still`, plus first-frame, activity and failure reports (see `GalaxySceneHooks`)
  * @returns a cleanup function, or `null` when WebGL is unavailable (caller falls back)
  */
-export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHooks = {}): (() => void) | null {
+export function createGalaxyScene(container: HTMLElement, options: GalaxySceneOptions = {}): (() => void) | null {
+  const { still = false, ...hooks } = options;
   // Outside the try: a failure after the context exists must still release it.
   let renderer: THREE.WebGLRenderer | undefined;
   try {
@@ -863,7 +893,7 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
     let active: boolean | undefined;
     let clock = 0;
     let last = 0;
-    let intro = 0;
+    let intro = still ? 1 : 0;
     // `getAttribute`, not `dataset`: keeps this module usable against any DOM
     // implementation, the same reason AtmosphereService avoids dataset.
     const isWarm = () => document.documentElement.getAttribute(ATMOS_ATTRIBUTE) === WARM_ATMOS;
@@ -999,6 +1029,18 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
       draw();
     };
 
+    const stillFrame = createStillFrame({
+      ready: () => settled && !disposed && !broken && !hidden && inView,
+      draw: () => {
+        warm = warmTarget;
+        render(last); // no time elapsed: the clock stays at the opening pose
+      },
+    });
+    const redrawStill = () => {
+      stillFrame.invalidate();
+      stillFrame.flush();
+    };
+
     // Every vsync draws (the cursor does too); only the governor's half-rate fallback
     // skips every 2nd one. The vsync gap is measured on every callback, drawn or not,
     // so skipping doesn't distort the estimate.
@@ -1035,6 +1077,10 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
       if (due !== active && !presented && !broken) {
         active = due;
         hooks.onActiveChange?.(due);
+      }
+      if (still) {
+        stillFrame.flush();
+        return;
       }
       const known = governor.vsyncMs > 0;
       const probeCap = LOOP.probeMaxCallbacks;
@@ -1142,7 +1188,8 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
     // redraw the unchanged state right here. No clock, intro, parallax or governor step.
     const ro = new ResizeObserver(() => {
       const resized = fit();
-      if (shouldRedrawOnResize({ resized, running, presented, disposed, broken })) draw();
+      if (still && resized) redrawStill();
+      else if (shouldRedrawOnResize({ resized, running, presented, disposed, broken })) draw();
     });
     ro.observe(container);
 
@@ -1158,6 +1205,10 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
     const onPixelRatioChange = () => {
       // New screen, new budget: the governor starts over from the new cap.
       governor.setCap(pixelRatio());
+      if (still) {
+        applyPixelRatio();
+        redrawStill();
+      }
       frameStep.markDirty(); // reallocate right before the next draw, not now: a cleared buffer would show empty
       probeCount = 0; // the new display is measured again (probe, if the loop is not running)
       syncRunning();
@@ -1169,18 +1220,22 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
     // keeps the palette in sync with the CSS tokens without coupling the scene to Angular.
     const mo = new MutationObserver(() => {
       warmTarget = isWarm() ? 1 : 0;
+      if (still) redrawStill();
     });
     mo.observe(document.documentElement, { attributes: true, attributeFilter: [ATMOS_ATTRIBUTE] });
 
     // Touch-first devices get no parallax listener at all: taps would only fire
     // compatibility mousemoves that nudge the camera for no reason.
-    if (!coarsePointer) window.addEventListener('mousemove', onMove, { passive: true });
-    window.addEventListener('scroll', onScroll, { passive: true });
+    if (!coarsePointer && !still) window.addEventListener('mousemove', onMove, { passive: true });
     document.addEventListener('visibilitychange', onVis);
-    onScroll(); // seeds `fade` for a page loaded mid-scroll; the gate starts the loop
-    // ...and the depth, so a reload mid-page doesn't glide in from the top.
-    depth = scrollTarget;
-    applyView();
+    // A still galaxy scrolls away with the page: fading it would take a frame per scroll.
+    if (!still) {
+      window.addEventListener('scroll', onScroll, { passive: true });
+      onScroll(); // seeds `fade` for a page loaded mid-scroll; the gate starts the loop
+      // ...and the depth, so a reload mid-page doesn't glide in from the top.
+      depth = scrollTarget;
+      applyView();
+    }
     syncRunning(); // reports the initial activity; the loop itself waits for the gate
 
     const releaseGpu = () => {

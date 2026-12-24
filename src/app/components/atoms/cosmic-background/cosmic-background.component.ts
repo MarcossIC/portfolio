@@ -10,34 +10,14 @@ import {
   viewChild,
 } from '@angular/core';
 import { DOCUMENT, isPlatformBrowser } from '@angular/common';
-import { ATMOS_ATTRIBUTE, AtmosphereService, type Atmos } from '@app/services/atmosphere.service';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 import {
   PARALLAX_EPSILON_PX,
   PARALLAX_TAU_MS,
-  bakeScale,
   buildStars,
-  isLiteViewport,
   parallaxTarget,
-  shouldRebake,
   smoothToward,
 } from './cosmic-background.utils';
-import { ATMOS_TOKEN_FALLBACK, type AtmosBakeTokens, bakeAtmosphere, readAtmosTokens } from './cosmic-bake';
-
-/** Pad of .parallax-layer (inset: -40px) on each side. */
-const LAYER_PAD_PX = 40;
-const RESIZE_DEBOUNCE_MS = 250;
-
-type IdleHandle = { cancel: () => void };
-
-/** requestIdleCallback with a deadline; Safari has none → short timeout. */
-function whenIdle(cb: () => void, timeout = 1200): IdleHandle {
-  if (typeof requestIdleCallback === 'function') {
-    const id = requestIdleCallback(cb, { timeout });
-    return { cancel: () => cancelIdleCallback(id) };
-  }
-  const id = setTimeout(cb, 60);
-  return { cancel: () => clearTimeout(id) };
-}
 
 @Component({
   standalone: true,
@@ -46,7 +26,6 @@ function whenIdle(cb: () => void, timeout = 1200): IdleHandle {
   styleUrl: './cosmic-background.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
-    '[class.is-baked]': 'baked()',
     '[class.is-paused]': 'paused()',
   },
 })
@@ -54,39 +33,24 @@ export class CosmicBackgroundComponent {
   private readonly document = inject(DOCUMENT);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
   private readonly destroyRef = inject(DestroyRef);
-  private readonly hostRef = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly atmosphere = inject(AtmosphereService);
+  private readonly graphics = inject(GraphicsCapabilityService);
 
   protected readonly parallaxLayer = viewChild.required<ElementRef<HTMLDivElement>>('parallaxLayer');
-  private readonly nebulaImg = viewChild.required<ElementRef<HTMLImageElement>>('nebulaImg');
-  private readonly bakeNebula = viewChild.required<ElementRef<HTMLCanvasElement>>('bakeNebula');
-  private readonly bakeEmber = viewChild.required<ElementRef<HTMLCanvasElement>>('bakeEmber');
 
   /** Seeded → SSR and client agree on every star. */
   protected readonly stars = buildStars();
 
-  /** Both atmospheres baked → the blended live stack leaves the render tree. */
-  protected readonly baked = signal(false);
-  /** Tab hidden → infinite CSS animations paused. */
   protected readonly paused = signal(false);
-
-  private pendingIdle: IdleHandle[] = [];
-  private bakedSize = { w: 0, h: 0 };
-  /** Bumped per bake run: a newer run (resize) aborts an in-flight one. */
-  private bakeGen = 0;
-  private disposed = false;
 
   constructor() {
     afterNextRender(() => {
       if (!this.isBrowser) return;
+      if (!this.graphics.accelerated) {
+        this.paused.set(true);
+        return;
+      }
       this.watchVisibility();
       this.setupParallax();
-      this.setupBake();
-    });
-
-    this.destroyRef.onDestroy(() => {
-      this.disposed = true;
-      this.pendingIdle.forEach((h) => h.cancel());
     });
   }
 
@@ -143,144 +107,6 @@ export class CosmicBackgroundComponent {
     this.destroyRef.onDestroy(() => {
       win.removeEventListener('mousemove', onMove);
       if (raf) win.cancelAnimationFrame(raf);
-    });
-  }
-
-  /**
-   * Bake the static stack once per atmosphere (current one first, the other in
-   * the next idle slot), then drop the live blended layers. Any failure keeps
-   * the live CSS stack — identical look, just costlier.
-   */
-  private setupBake(): void {
-    const img = this.nebulaImg().nativeElement;
-
-    const loaded =
-      img.complete && img.naturalWidth > 0
-        ? Promise.resolve()
-        : new Promise<void>((resolve, reject) => {
-            img.addEventListener('load', () => resolve(), { once: true });
-            img.addEventListener('error', () => reject(new Error('nebula image failed')), { once: true });
-          });
-
-    loaded
-      .then(() => img.decode?.().catch(() => undefined))
-      .then(() => this.bakeBoth())
-      .then((ok) => {
-        if (!ok) return;
-        this.baked.set(true);
-        this.watchResize();
-      })
-      .catch(() => {
-        /* keep the live stack */
-      });
-  }
-
-  /** Bakes both atmospheres in idle slots; false if superseded/destroyed/failed. */
-  private async bakeBoth(): Promise<boolean> {
-    const gen = ++this.bakeGen;
-    const stale = () => this.disposed || gen !== this.bakeGen;
-    const first: Atmos = this.atmosphere.atmos();
-    const order: Atmos[] = first === 'ember' ? ['ember', 'nebula'] : ['nebula', 'ember'];
-
-    for (const atmos of order) {
-      await this.idle();
-      if (stale()) return false;
-      try {
-        await this.bakeOne(atmos, stale);
-      } catch {
-        return false; // aborted, or canvas unavailable/tainted → stay as is
-      }
-    }
-    return !stale();
-  }
-
-  private idle(): Promise<void> {
-    return new Promise((resolve) => {
-      const handle = whenIdle(() => {
-        this.pendingIdle = this.pendingIdle.filter((h) => h !== handle);
-        resolve();
-      });
-      this.pendingIdle.push(handle);
-    });
-  }
-
-  private async bakeOne(atmos: Atmos, aborted: () => boolean): Promise<void> {
-    const win = this.document.defaultView!;
-    const layer = this.parallaxLayer().nativeElement;
-    const img = this.nebulaImg().nativeElement;
-    const layerW = layer.offsetWidth;
-    const layerH = layer.offsetHeight;
-    if (!layerW || !layerH || !img.naturalWidth) throw new Error('nothing to bake');
-
-    const lite = isLiteViewport(win.innerWidth, !!win.matchMedia?.('(pointer: coarse)').matches);
-    const scale = bakeScale({
-      dpr: win.devicePixelRatio || 1,
-      lite,
-      layerW,
-      layerH,
-      imgW: img.naturalWidth,
-      imgH: img.naturalHeight,
-    });
-
-    const target = atmos === 'ember' ? this.bakeEmber().nativeElement : this.bakeNebula().nativeElement;
-    await bakeAtmosphere(
-      target,
-      img,
-      this.tokensFor(atmos),
-      {
-        layerW,
-        layerH,
-        viewW: layerW - LAYER_PAD_PX * 2,
-        viewH: layerH - LAYER_PAD_PX * 2,
-        pad: LAYER_PAD_PX,
-        scale,
-      },
-      aborted
-    );
-    this.bakedSize = { w: layerW, h: layerH };
-  }
-
-  /**
-   * Live token values: `[data-atmos='ember']` matches ANY element, so a probe
-   * carrying the attribute resolves Ember exactly. Nebula is the :root default,
-   * readable only while <html> is in Nebula; otherwise use the mirror.
-   */
-  private tokensFor(atmos: Atmos): AtmosBakeTokens {
-    const html = this.document.documentElement;
-    const fallback = ATMOS_TOKEN_FALLBACK[atmos];
-    if (atmos === 'nebula') {
-      return html.getAttribute(ATMOS_ATTRIBUTE) === 'ember' ? fallback : readAtmosTokens(html, fallback);
-    }
-    const probe = this.document.createElement('div');
-    probe.setAttribute(ATMOS_ATTRIBUTE, 'ember');
-    probe.hidden = true;
-    this.hostRef.nativeElement.appendChild(probe);
-    try {
-      return readAtmosTokens(probe, fallback);
-    } finally {
-      probe.remove();
-    }
-  }
-
-  /** Debounced re-bake; on touch only a width change counts (URL bar resizes height). */
-  private watchResize(): void {
-    const win = this.document.defaultView!;
-    const layer = this.parallaxLayer().nativeElement;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const onResize = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        const touch = !!win.matchMedia?.('(pointer: coarse)').matches;
-        const next = { w: layer.offsetWidth, h: layer.offsetHeight };
-        if (shouldRebake(this.bakedSize, next, touch)) void this.bakeBoth();
-      }, RESIZE_DEBOUNCE_MS);
-    };
-
-    win.addEventListener('resize', onResize, { passive: true });
-    this.destroyRef.onDestroy(() => {
-      win.removeEventListener('resize', onResize);
-      clearTimeout(timer);
     });
   }
 }

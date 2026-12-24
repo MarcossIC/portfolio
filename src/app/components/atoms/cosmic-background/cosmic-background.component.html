@@ -1,32 +1,16 @@
 <div class="cosmic-bg">
-  <!-- Nebula with parallax. Pad of 40px each side so the ±10px drift never shows an edge. -->
+  <!-- Pad of 40px each side so the ±10px drift never shows an edge. -->
   <div #parallaxLayer class="parallax-layer">
-    <!-- Live CSS stack: exact SSR/first paint and fallback when baking is impossible.
-         Removed from rendering (display:none) once both atmospheres are baked. -->
-    <div class="parallax-img-container live-only">
-      <img
-        #nebulaImg
-        src="assets/cosmic-bg.jpg"
-        alt=""
-        class="nebula-img"
-        width="1920"
-        height="1080"
-        loading="eager"
-      />
-      <div class="parallax-img-overlay"></div>
-    </div>
-
-    <!-- Baked, opaque bitmaps of the whole static stack (one per atmosphere).
-         Ember sits on top and only its opacity changes on a theme switch. -->
-    <canvas #bakeNebula class="bake bake--nebula" aria-hidden="true"></canvas>
-    <canvas #bakeEmber class="bake bake--ember" aria-hidden="true"></canvas>
+    <!-- Ember sits on top and only its opacity changes on a theme switch. -->
+    <picture>
+      <source media="(max-aspect-ratio: 3/4)" srcset="assets/cosmic-nebula-portrait.webp" />
+      <img class="nebula" src="assets/cosmic-nebula-landscape.webp" alt="" fetchpriority="high" />
+    </picture>
+    <picture>
+      <source media="(max-aspect-ratio: 3/4)" srcset="assets/cosmic-ember-portrait.webp" />
+      <img class="nebula nebula--ember" src="assets/cosmic-ember-landscape.webp" alt="" />
+    </picture>
   </div>
-
-  <!-- Cool violet veil (Nebula only) — live stack only -->
-  <div class="cool-veil live-only"></div>
-
-  <!-- Dark overlay for depth — live stack only -->
-  <div class="overlay-depth live-only"></div>
 
   <!-- Star field: opacity-only twinkles, no filter on the container -->
   <div class="star-field">
