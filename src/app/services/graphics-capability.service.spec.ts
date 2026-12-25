@@ -40,10 +40,11 @@ describe('GraphicsCapabilityService', () => {
     expect(rendering()).toBeNull();
   });
 
-  it('assumes acceleration when the browser has no WebGL2 to ask', () => {
+  // Firefox with `webgl.enable-webgl2` off does not even define the interface.
+  it('does not take acceleration for granted when the browser has no WebGL2 to ask', () => {
     const service = TestBed.inject(GraphicsCapabilityService);
 
-    expect(service.accelerated).toBe(true);
-    expect(rendering()).toBeNull();
+    expect(service.accelerated).toBe(false);
+    expect(rendering()).toBe('software');
   });
 });

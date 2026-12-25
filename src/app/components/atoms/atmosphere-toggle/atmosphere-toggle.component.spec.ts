@@ -92,6 +92,7 @@ describe('AtmosphereToggleComponent (fallback wave, no View Transitions)', () =>
 
     await TestBed.configureTestingModule({
       imports: [AtmosphereToggleComponent],
+      providers: [{ provide: GraphicsCapabilityService, useValue: { accelerated: true } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(AtmosphereToggleComponent);
@@ -200,6 +201,7 @@ describe('AtmosphereToggleComponent (view transition path)', () => {
 
     await TestBed.configureTestingModule({
       imports: [AtmosphereToggleComponent],
+      providers: [{ provide: GraphicsCapabilityService, useValue: { accelerated: true } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(AtmosphereToggleComponent);
@@ -313,6 +315,7 @@ describe('AtmosphereToggleComponent (compositor-only FX)', () => {
 
     await TestBed.configureTestingModule({
       imports: [AtmosphereToggleComponent],
+      providers: [{ provide: GraphicsCapabilityService, useValue: { accelerated: true } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(AtmosphereToggleComponent);

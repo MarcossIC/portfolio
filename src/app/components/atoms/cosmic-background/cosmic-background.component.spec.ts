@@ -13,6 +13,7 @@ describe('CosmicBackgroundComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [CosmicBackgroundComponent],
+      providers: [{ provide: GraphicsCapabilityService, useValue: { accelerated: true } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(CosmicBackgroundComponent);

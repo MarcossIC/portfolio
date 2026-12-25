@@ -18,6 +18,11 @@ const settle = async (fixture: ComponentFixture<unknown>) => {
 const isLive = (fixture: ComponentFixture<unknown>) =>
   (fixture.nativeElement as HTMLElement).classList.contains('is-live');
 
+// jsdom has no WebGL2 to confirm acceleration, and without it the scene never starts.
+beforeEach(() => {
+  TestBed.overrideProvider(GraphicsCapabilityService, { useValue: { accelerated: true } });
+});
+
 describe('HeroGalaxyComponent', () => {
   let fixture: ComponentFixture<HeroGalaxyComponent>;
 

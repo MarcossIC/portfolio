@@ -6,7 +6,8 @@ export const RENDERING_ATTRIBUTE = 'data-rendering';
 /**
  * Whether the browser draws with the GPU. With hardware acceleration off, every
  * full-screen redraw runs on the CPU (~100 ms each with the hero animating), so
- * the page has to stay still instead of animating at 10 fps.
+ * the page has to stay still instead of animating at 10 fps. A browser without
+ * WebGL2 cannot confirm it either way and gets the still page too.
  *
  * <html data-rendering="software"> exposes the same answer to the stylesheets.
  */
@@ -24,7 +25,7 @@ export class GraphicsCapabilityService {
   }
 
   private hasHardwareWebGl(): boolean {
-    if (typeof WebGL2RenderingContext === 'undefined') return true;
+    if (typeof WebGL2RenderingContext === 'undefined') return false;
     const gl = this.document
       .createElement('canvas')
       .getContext('webgl2', { failIfMajorPerformanceCaveat: true });
