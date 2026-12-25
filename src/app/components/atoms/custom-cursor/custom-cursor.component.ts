@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 
 const INTERACTIVE_SELECTOR = 'a, button, [role="button"], [data-cursor-interactive]';
 /** Fields that keep the native cursor (I-beam). Button-like inputs stay on the custom cursor. */
@@ -115,6 +116,7 @@ const EPSILON = 0.1;
 export class CustomCursorComponent {
   private readonly platform = inject(PLATFORM_ID);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly graphics = inject(GraphicsCapabilityService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   private readonly dotRef = viewChild.required<ElementRef<HTMLElement>>('dot');
@@ -282,7 +284,7 @@ export class CustomCursorComponent {
         syncVisible();
       };
 
-      const sync = () => (coarseMq.matches ? deactivate() : activate());
+      const sync = () => (coarseMq.matches || !this.graphics.accelerated ? deactivate() : activate());
       coarseMq.addEventListener('change', sync);
       sync();
 

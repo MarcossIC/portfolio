@@ -13,7 +13,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
         class="title-section"
         [title]="name()"
       >
-        <ng-content></ng-content>
+        <ng-content />&ngsp;<ng-content select=".title-accent" />
       </h2>
       <p class="sub-title">{{ sub() }}</p>
     </hgroup>

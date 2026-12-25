@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mulberry32 } from '@app/components/atoms/cosmic-background/cosmic-background.utils';
 import {
   ATMOS_ATTRIBUTE,
   CAMERA,
@@ -606,7 +607,7 @@ export interface GalaxySceneHooks {
  * zoneless app. Only import this from the browser — it touches `window` at call time.
  *
  * @param container element the canvas is appended to; it drives size and visibility
- * @param hooks first-frame, activity and failure reports (see `GalaxySceneHooks`)
+ * @param hooks first-frame, activity and failure reports
  * @returns a cleanup function, or `null` when WebGL is unavailable (caller falls back)
  */
 export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHooks = {}): (() => void) | null {
@@ -698,12 +699,13 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
     const colW = new Float32Array(count * VEC3);
     const siz = new Float32Array(count);
     const pha = new Float32Array(count);
-    const sgn = () => (Math.random() < 0.5 ? 1 : -1);
+    const rand = mulberry32(GALAXY.seed);
+    const sgn = () => (rand() < 0.5 ? 1 : -1);
     // Signed offset off the arm, mostly small: see GALAXY.scatterFalloff.
-    const scatter = (spread: number) => Math.pow(Math.random(), GALAXY.scatterFalloff) * sgn() * spread;
+    const scatter = (spread: number) => Math.pow(rand(), GALAXY.scatterFalloff) * sgn() * spread;
 
     for (let i = 0; i < count; i++) {
-      const r = Math.pow(Math.random(), GALAXY.coreDensity) * GALAXY.radius + GALAXY.minRadius;
+      const r = Math.pow(rand(), GALAXY.coreDensity) * GALAXY.radius + GALAXY.minRadius;
       const armAngle = ((i % GALAXY.arms) / GALAXY.arms) * TAU;
       const angle = armAngle + r * GALAXY.curl;
       const spread = GALAXY.spread * r;
@@ -717,8 +719,8 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
       grad(PALETTES.ember.arms, t).toArray(colW, j);
 
       const bulge = t < GALAXY.bulge.extent ? GALAXY.bulge.sizeBoost : 1;
-      siz[i] = (GALAXY.starSize.min + Math.random() * GALAXY.starSize.range) * bulge;
-      pha[i] = Math.random() * TAU;
+      siz[i] = (GALAXY.starSize.min + rand() * GALAXY.starSize.range) * bulge;
+      pha[i] = rand() * TAU;
     }
 
     const geo = new THREE.BufferGeometry();
@@ -864,6 +866,7 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
     let clock = 0;
     let last = 0;
     let intro = 0;
+    let spin = 0;
     // `getAttribute`, not `dataset`: keeps this module usable against any DOM
     // implementation, the same reason AtmosphereService avoids dataset.
     const isWarm = () => document.documentElement.getAttribute(ATMOS_ATTRIBUTE) === WARM_ATMOS;
@@ -962,12 +965,13 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
       warm = approach(warm, warmTarget, MOTION.paletteRate, dt, MOTION.paletteSnap);
       const introEased = easeOutCubic(intro);
 
-      uniforms.uTime.value = clock + MOTION.startTime;
+      // Starts turning from rest: at full speed the arms would drift off the image fading out below.
+      spin += dt * smoothstep(intro);
+      uniforms.uTime.value = spin + MOTION.startTime;
       uniforms.uWarm.value = warm;
       // The glow sprites below derive from this too, so `brightness` dims everything.
       uniforms.uOpacity.value = introEased * fade * brightness;
 
-      galaxy.scale.setScalar(THREE.MathUtils.lerp(MOTION.introStartScale, 1, introEased));
       galaxy.rotation.y += dt * GALAXY.driftSpeed;
       if (depth !== scrollTarget) {
         const S = MOTION.scrollDepth;
@@ -1107,7 +1111,7 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
 
     // ---- Context loss ----
     // Lost (GPU reset, memory pressure, too many live contexts): stop drawing and
-    // let the host fall back to the CSS orbits instead of rebuilding. A restore
+    // let the host go back to its image instead of rebuilding. A restore
     // is never guaranteed to come, a context lost for one of those reasons tends
     // to be lost again, and a rebuild re-uploads everything for a decorative
     // background. The cleanup's own forceContextLoss() fires this event too; by
@@ -1175,8 +1179,8 @@ export function createGalaxyScene(container: HTMLElement, hooks: GalaxySceneHook
     // Touch-first devices get no parallax listener at all: taps would only fire
     // compatibility mousemoves that nudge the camera for no reason.
     if (!coarsePointer) window.addEventListener('mousemove', onMove, { passive: true });
-    window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('scroll', onScroll, { passive: true });
     onScroll(); // seeds `fade` for a page loaded mid-scroll; the gate starts the loop
     // ...and the depth, so a reload mid-page doesn't glide in from the top.
     depth = scrollTarget;

@@ -7,67 +7,6 @@
   overflow: hidden;
 }
 
-/* Orbit rings */
-.orbit-container {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 700px;
-  height: 700px;
-  pointer-events: none;
-}
-
-.orbit-ring {
-  position: absolute;
-  border-radius: 9999px;
-}
-
-.orbit-ring--outer {
-  inset: 0;
-  border: 1px solid rgba(var(--accent-rgb), 0.06);
-}
-
-.orbit-ring--middle {
-  inset: 60px;
-  border: 1px solid rgba(var(--accent-rgb), 0.04);
-}
-
-.orbit-ring--inner {
-  inset: 120px;
-  border: 1px solid rgba(100, 140, 230, 0.03);
-}
-
-.orbit-dot {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  animation: orbitSpin var(--duration, 20s) linear infinite;
-}
-
-@keyframes orbitSpin {
-  0% { transform: rotate(0deg) translateX(var(--orbit-radius, 120px)) rotate(0deg); }
-  100% { transform: rotate(360deg) translateX(var(--orbit-radius, 120px)) rotate(-360deg); }
-}
-
-.orbit-dot-inner {
-  border-radius: 9999px;
-}
-
-.orbit-dot-inner--violet {
-  width: 0.5rem;
-  height: 0.5rem;
-  background: var(--cosmic-violet, #d8b4fe);
-  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.5);
-}
-
-.orbit-dot-inner--red {
-  width: 0.375rem;
-  height: 0.375rem;
-  background: var(--cosmic-red, oklch(0.58 0.23 28.18));
-  box-shadow: 0 0 10px rgba(255, 80, 50, 0.5);
-}
-
 /* Content */
 .hero-content {
   /* Stacks above the WebGL galaxy (z-index: 1) so the copy stays readable. */
@@ -328,11 +267,6 @@
 
   .hero-social {
     margin-top: 4rem;
-  }
-
-  .orbit-container {
-    width: 900px;
-    height: 900px;
   }
 
   .role-divider {

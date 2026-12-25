@@ -15,10 +15,21 @@
     <!-- Atmosphere restore: must run before any CSS/bundle to avoid a flash -->
     <script>
       (function () {
+        var atmos = 'nebula';
         try {
-          var a = localStorage.getItem('ml-atmos');
-          if (a === 'ember') document.documentElement.dataset.atmos = 'ember';
+          if (localStorage.getItem('ml-atmos') === 'ember') atmos = 'ember';
         } catch (e) {}
+        if (atmos === 'ember') document.documentElement.dataset.atmos = atmos;
+
+        // Same files and breakpoint as cosmic-background. The prerendered page cannot
+        // know the atmosphere, so the image on screen gets its priority here.
+        var shape = matchMedia('(max-aspect-ratio: 3/4)').matches ? 'portrait' : 'landscape';
+        var background = document.createElement('link');
+        background.rel = 'preload';
+        background.as = 'image';
+        background.setAttribute('fetchpriority', 'high');
+        background.href = '/assets/cosmic-' + atmos + '-' + shape + '.webp';
+        document.head.appendChild(background);
       })();
     </script>
     <meta
@@ -49,20 +60,6 @@
     />
     <meta name="twitter:card" content="summary" />
     <base href="/" />
-    <link
-      rel="preload"
-      as="font"
-      type="font/woff2"
-      href="/assets/fonts/Manrope-Regular.woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      as="font"
-      type="font/woff2"
-      href="/assets/fonts/Manrope-SemiBold.woff2"
-      crossorigin
-    />
     <link rel="author" href="https://www.linkedin.com/in/marcos-lopez-dev" />
 
     <link rel="shortcut icon" type="image/x-icon" href="./favicon.ico" />

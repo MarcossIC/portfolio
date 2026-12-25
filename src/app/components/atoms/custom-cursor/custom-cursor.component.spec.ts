@@ -1,8 +1,10 @@
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 import { CustomCursorComponent } from './custom-cursor.component';
 
 interface SetupOptions {
   coarse?: boolean;
+  accelerated?: boolean;
 }
 
 describe('CustomCursorComponent', () => {
@@ -12,7 +14,7 @@ describe('CustomCursorComponent', () => {
   let coarseState = false;
   const coarseListeners = new Set<() => void>();
 
-  async function setup({ coarse = false }: SetupOptions = {}): Promise<void> {
+  async function setup({ coarse = false, accelerated = true }: SetupOptions = {}): Promise<void> {
     // jsdom does not implement matchMedia
     coarseState = coarse;
     coarseListeners.clear();
@@ -36,7 +38,10 @@ describe('CustomCursorComponent', () => {
     );
     vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
 
-    await TestBed.configureTestingModule({ imports: [CustomCursorComponent] }).compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [CustomCursorComponent],
+      providers: [{ provide: GraphicsCapabilityService, useValue: { accelerated } }],
+    }).compileComponents();
     fixture = TestBed.createComponent(CustomCursorComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -205,6 +210,15 @@ describe('CustomCursorComponent', () => {
 
   it('should stay inactive on coarse pointers', async () => {
     await setup({ coarse: true });
+    await moveOver(make('a'), 10, 10);
+
+    expect(host.classList.contains('is-visible')).toBe(false);
+    expect(document.getElementById('custom-cursor-hide')).toBeNull();
+  });
+
+  // Drawn by the page, it trails the mouse by whatever a frame takes.
+  it('leaves the native cursor alone without hardware acceleration', async () => {
+    await setup({ accelerated: false });
     await moveOver(make('a'), 10, 10);
 
     expect(host.classList.contains('is-visible')).toBe(false);

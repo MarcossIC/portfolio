@@ -40,7 +40,7 @@ Angular 21 portfolio website (v3.0.0) for Marcos Lopez with SSR, i18n (Spanish/E
 ### i18n System
 - `I18nService` (`src/app/services/i18n.service.ts`) uses Angular signals for reactive language state.
 - Supports `'es'` and `'en'`. Language constants are lazy-loaded from `src/constants/{en,es}/`.
-- Auto-detects language via IP geolocation (ipinfo.io), falls back to Spanish. Stores preference in localStorage.
+- Starts in the language saved in localStorage, else the browser's first supported one, else English. The prerendered HTML is always Spanish.
 - Constants types: `userConst` (personal data), `appConst` (UI strings), `technologiesConst` (shared).
 
 ### Key Services

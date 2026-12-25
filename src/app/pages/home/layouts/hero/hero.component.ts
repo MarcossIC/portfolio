@@ -3,7 +3,6 @@ import {
   Component,
   computed,
   inject,
-  signal,
 } from '@angular/core';
 import { HeroSocialBarComponent } from '@organism/hero-social-bar/hero-social-bar.component';
 import { USER } from '@constants/userConst';
@@ -24,9 +23,6 @@ export class HeroLayout {
   protected readonly i18nService = inject(I18nService);
   protected readonly USER = computed(() => this.i18nService.getConstant('userConst')?.USER || USER);
   private readonly navigationService = inject(NavigationService);
-
-  /** No WebGL (or the three.js chunk never arrived) → back to the CSS orbit rings. */
-  protected readonly galaxyFailed = signal(false);
 
   protected scrollToContact() {
     this.navigationService.navigateToSection('contact');

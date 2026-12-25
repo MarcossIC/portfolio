@@ -12,6 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { AtmosphereService, type Atmos } from '@app/services/atmosphere.service';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 import { I18nService } from '@app/services/i18n.service';
 import { ATMOSPHERE } from '@constants/appConst';
 import { isLiteViewport } from '@atoms/cosmic-background/cosmic-background.utils';
@@ -95,6 +96,7 @@ export class AtmosphereToggleComponent {
 
   private readonly atmosphere = inject(AtmosphereService);
   private readonly i18n = inject(I18nService);
+  private readonly graphics = inject(GraphicsCapabilityService);
   private readonly document = inject(DOCUMENT);
   private readonly destroyRef = inject(DestroyRef);
   private readonly appRef = inject(ApplicationRef);
@@ -149,7 +151,8 @@ export class AtmosphereToggleComponent {
       // the root snapshot (see ensureOverlaysAtBody).
       this.ensureOverlaysAtBody();
       const wf = this.wavefront(btn);
-      if (this.supportsViewTransitions()) this.revealTransition(btn, next, wf);
+      if (!this.graphics.accelerated) this.immediateSwitch(btn, next, wf);
+      else if (this.supportsViewTransitions()) this.revealTransition(btn, next, wf);
       else this.fallbackWave(btn, next, wf);
     } catch {
       // The FX are enhancement only: the theme must still switch and unlock.
@@ -244,13 +247,28 @@ export class AtmosphereToggleComponent {
     // Snapshot capture failed → the theme is already committed; still play the FX.
     vt.ready.then(fx, fx);
 
-    vt.finished.finally(() => {
-      this.busy = false;
-      // Dropping .vt-live restyles the whole document once. Do it when the
-      // main thread is idle instead of on the first frame after the reveal.
-      this.whenIdle(() => {
-        if (!this.busy) html.classList.remove(VT_LIVE_CLASS);
-      });
+    vt.finished.finally(() => this.unlock());
+  }
+
+  /**
+   * Route without hardware acceleration. The reveal would blend two full-screen
+   * snapshots on the CPU: 200+ ms before its first frame, then ~10 fps. The theme
+   * is applied within the click instead, and only the small layers around the
+   * button animate.
+   */
+  private immediateSwitch(btn: HTMLElement, next: Atmos, wf: Wavefront): void {
+    this.document.documentElement.classList.add(VT_LIVE_CLASS);
+    this.atmosphere.commit(next);
+    this.runOverlayFX(btn, next, wf, LITE_WAVE_MS, this.isLite());
+    this.later(() => this.unlock(), LITE_WAVE_MS);
+  }
+
+  private unlock(): void {
+    this.busy = false;
+    // Dropping .vt-live restyles the whole document once. Do it when the
+    // main thread is idle instead of on the first frame after the animation.
+    this.whenIdle(() => {
+      if (!this.busy) this.document.documentElement.classList.remove(VT_LIVE_CLASS);
     });
   }
 
@@ -317,10 +335,6 @@ export class AtmosphereToggleComponent {
         marginTop: `${-size / 2}px`,
       });
 
-    place(ring, ringBase);
-    ring.style.borderColor = color;
-    ring.style.boxShadow = `0 0 14px 1px ${color}, inset 0 0 10px 0 ${color}`;
-
     place(punch, PUNCH_PX);
     punch.style.borderColor = color;
     punch.style.boxShadow = `0 0 22px 4px ${color}, 0 0 10px 2px #fff`;
@@ -329,16 +343,22 @@ export class AtmosphereToggleComponent {
     flash.style.background = `radial-gradient(circle, ${color} 0%, transparent 65%)`;
 
     // 1. Ring riding the reveal edge; fades over the last part of the sweep.
-    this.animate(
-      ring,
-      [{ transform: `scale(${RING_START_PX / ringBase})` }, { transform: `scale(${RING_OVERSCALE})` }],
-      { duration: waveMs, easing: WAVE_EASING }
-    );
-    this.animate(
-      ring,
-      [{ opacity: 1 }, { opacity: 1, offset: 0.55, easing: EASE_IN }, { opacity: 0 }],
-      { duration: waveMs }
-    );
+    // It grows to the whole screen, which the CPU would redraw on every frame.
+    if (this.graphics.accelerated) {
+      place(ring, ringBase);
+      ring.style.borderColor = color;
+      ring.style.boxShadow = `0 0 14px 1px ${color}, inset 0 0 10px 0 ${color}`;
+      this.animate(
+        ring,
+        [{ transform: `scale(${RING_START_PX / ringBase})` }, { transform: `scale(${RING_OVERSCALE})` }],
+        { duration: waveMs, easing: WAVE_EASING }
+      );
+      this.animate(
+        ring,
+        [{ opacity: 1 }, { opacity: 1, offset: 0.55, easing: EASE_IN }, { opacity: 0 }],
+        { duration: waveMs }
+      );
+    }
 
     // 2. Punch: the thick, bright birth of the wave at the button.
     const punchMs = Math.round(waveMs * 0.6);

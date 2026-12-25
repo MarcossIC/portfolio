@@ -1,0 +1,100 @@
+:host {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  overflow: hidden;
+  pointer-events: none;
+  /* On the host, so the image and the canvas that replaces it move as one. The delay
+     gives the image time to arrive on a slow connection: it would pop in otherwise. */
+  animation: galaxy-enter 1s cubic-bezier(0.33, 1, 0.68, 1) 0.6s both;
+}
+
+@keyframes galaxy-enter {
+  from { opacity: 0; transform: scale(0.78); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* The scene frames the galaxy by height and centers it, and so does the image. */
+.image {
+  --strength: 1;
+  --core-y: 40%;
+  --core-r: 14.7vh;
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: center / auto 100% no-repeat;
+  transition: opacity 0.7s ease;
+}
+
+/* CORE_GLOW, drawn here because the images only carry the stars: compressing a soft
+   glow leaves a visible disc. */
+.image::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% var(--core-y), rgb(var(--core) / 0.2), rgb(var(--core) / 0.11) calc(var(--core-r) / 4), transparent var(--core-r)),
+    radial-gradient(circle at 50% var(--core-y), rgb(var(--halo) / 0.06), rgb(var(--halo) / 0.033) calc(var(--core-r) * 0.8), transparent calc(var(--core-r) * 3.25));
+}
+
+.image--nebula {
+  --core: 255 91 58;
+  --halo: 139 92 246;
+}
+
+.image--ember {
+  --core: 255 146 86;
+  --halo: 212 58 42;
+}
+
+:host-context(html:not([data-atmos='ember'])) .image--nebula,
+:host-context(html[data-atmos='ember']) .image--ember {
+  opacity: var(--strength);
+}
+
+/* Same curve and length as the scene's own fade-in (MOTION.introRate). One way only:
+   a scene that fails is already gone, so the image has to be back at once. On the
+   wrapper, so the fade between atmospheres keeps its own transition. */
+:host(.is-live) .still {
+  opacity: 0;
+  transition: opacity 1.8s cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+/* Only the active atmosphere is downloaded. Without hardware acceleration the image
+   is what the theme switch shows, so there the other one is fetched as well. */
+:host-context(html:not([data-atmos='ember'])) .image--nebula,
+:host-context(html[data-rendering='software']) .image--nebula {
+  background-image: url('/assets/galaxy-nebula-landscape.webp');
+}
+
+:host-context(html[data-atmos='ember']) .image--ember,
+:host-context(html[data-rendering='software']) .image--ember {
+  background-image: url('/assets/galaxy-ember-landscape.webp');
+}
+
+@media (max-aspect-ratio: 9/10) {
+  .image {
+    --core-y: 15%;
+    --core-r: 20.6vh;
+  }
+
+  :host-context(html:not([data-atmos='ember'])) .image--nebula,
+  :host-context(html[data-rendering='software']) .image--nebula {
+    background-image: url('/assets/galaxy-nebula-portrait.webp');
+  }
+
+  :host-context(html[data-atmos='ember']) .image--ember,
+  :host-context(html[data-rendering='software']) .image--ember {
+    background-image: url('/assets/galaxy-ember-portrait.webp');
+  }
+}
+
+/* FRAMING.shortLandscape: beside the copy, slightly bigger and dimmer. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .image {
+    --strength: 0.8;
+    background-size: auto 115%;
+    transform: translateX(32%);
+  }
+}

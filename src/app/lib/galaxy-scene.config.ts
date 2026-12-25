@@ -301,6 +301,8 @@ export const FRAMING = {
 // ---- Galaxy shape ----
 
 export const GALAXY = {
+  /** Fixes the position of every star, so the scene opens on the pose of the `galaxy-*.webp` images. Changing the shape or the framing means exporting them again. */
+  seed: 0x6a1a5e,
   /** Disc radius. */
   radius: 5.8,
   /** Number of spiral arms. */
@@ -387,10 +389,8 @@ export const CORE_GLOW = {
 // ---- Motion ----
 
 export const MOTION = {
-  /** Intro progress per second: fade-in and zoom settle in ~1.8s. */
+  /** Intro progress per second: the galaxy fades in over ~1.8s, the same time `hero-galaxy` takes to fade its image out. */
   introRate: 0.55,
-  /** The intro grows the disc from this scale up to 1. */
-  introStartScale: 0.78,
   /** Shader clock on the first frame. Starting mid-spin means the arms already show differential winding. */
   startTime: 6,
   /** Nebula ⇄ Ember blend rate: ~95% of the way in ~0.6s. */
