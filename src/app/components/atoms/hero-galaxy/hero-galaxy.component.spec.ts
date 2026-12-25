@@ -85,12 +85,17 @@ describe('HeroGalaxyComponent', () => {
     await mountWithScene();
     createGalaxyScene.mock.calls[0][1]!.onFirstFrame!();
     await settle(fixture);
-    const opacityOf = (image: string) =>
-      getComputedStyle(fixture.nativeElement.querySelector(`.image--${image}`)).opacity;
+    const isHidden = (image: string) => {
+      let el: HTMLElement = fixture.nativeElement.querySelector(`.image--${image}`);
+      while (el !== fixture.nativeElement && getComputedStyle(el).opacity !== '0') {
+        el = el.parentElement!;
+      }
+      return el !== fixture.nativeElement;
+    };
 
-    expect(opacityOf('nebula')).toBe('0');
+    expect(isHidden('nebula')).toBe(true);
     document.documentElement.setAttribute('data-atmos', 'ember');
-    expect(opacityOf('ember')).toBe('0');
+    expect(isHidden('ember')).toBe(true);
   });
 
   // No leaks: renderer, geometry and listeners must go down with the view.

@@ -58,7 +58,12 @@ export const GALAXY_SCENE_LOADER = new InjectionToken<() => Promise<GalaxySceneF
 @Component({
   standalone: true,
   selector: 'hero-galaxy',
-  template: '<div class="image image--nebula"></div><div class="image image--ember"></div>',
+  template: `
+    <div class="still">
+      <div class="image image--nebula"></div>
+      <div class="image image--ember"></div>
+    </div>
+  `,
   host: { 'aria-hidden': 'true', '[class.is-live]': 'live()' },
   styleUrl: './hero-galaxy.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

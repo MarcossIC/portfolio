@@ -22,7 +22,7 @@
   --core-r: 14.7vh;
   position: absolute;
   inset: 0;
-  opacity: var(--shown, 0);
+  opacity: 0;
   background: center / auto 100% no-repeat;
   transition: opacity 0.7s ease;
 }
@@ -50,12 +50,13 @@
 
 :host-context(html:not([data-atmos='ember'])) .image--nebula,
 :host-context(html[data-atmos='ember']) .image--ember {
-  /* Not `opacity`: this selector would outweigh the one that hides the image below. */
-  --shown: var(--strength);
+  opacity: var(--strength);
 }
 
-/* Same curve and length as the scene's own fade-in (MOTION.introRate). */
-:host(.is-live) .image {
+/* Same curve and length as the scene's own fade-in (MOTION.introRate). One way only:
+   a scene that fails is already gone, so the image has to be back at once. On the
+   wrapper, so the fade between atmospheres keeps its own transition. */
+:host(.is-live) .still {
   opacity: 0;
   transition: opacity 1.8s cubic-bezier(0.33, 1, 0.68, 1);
 }
