@@ -15,23 +15,34 @@
 
 /* Opaque images with the filter, the violet veil and the depth gradient already
    applied, one per atmosphere. Blending those layers live re-composited the whole
-   viewport on every frame of the hero intro. */
+   viewport on every frame of the hero intro.
+   Backgrounds and not <img>: the browser requests those from the raw HTML, before the
+   script in index.html preloads the active one with high priority. */
 .nebula {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  background: url('/assets/cosmic-nebula-landscape.webp') center / cover no-repeat;
   pointer-events: none;
 }
 
 .nebula--ember {
+  background-image: url('/assets/cosmic-ember-landscape.webp');
   opacity: 0;
   transition: opacity 0.7s ease;
 }
 
 :host-context([data-atmos='ember']) .nebula--ember {
   opacity: 1;
+}
+
+@media (max-aspect-ratio: 3/4) {
+  .nebula {
+    background-image: url('/assets/cosmic-nebula-portrait.webp');
+  }
+
+  .nebula--ember {
+    background-image: url('/assets/cosmic-ember-portrait.webp');
+  }
 }
 
 /* ---------- Stars ---------- */

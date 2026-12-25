@@ -2,14 +2,8 @@
   <!-- Pad of 40px each side so the ±10px drift never shows an edge. -->
   <div #parallaxLayer class="parallax-layer">
     <!-- Ember sits on top and only its opacity changes on a theme switch. -->
-    <picture>
-      <source media="(max-aspect-ratio: 3/4)" srcset="assets/cosmic-nebula-portrait.webp" />
-      <img class="nebula" src="assets/cosmic-nebula-landscape.webp" alt="" fetchpriority="high" />
-    </picture>
-    <picture>
-      <source media="(max-aspect-ratio: 3/4)" srcset="assets/cosmic-ember-portrait.webp" />
-      <img class="nebula nebula--ember" src="assets/cosmic-ember-landscape.webp" alt="" fetchpriority="low" />
-    </picture>
+    <div class="nebula"></div>
+    <div class="nebula nebula--ember"></div>
   </div>
 
   <!-- Star field: opacity-only twinkles, no filter on the container -->
