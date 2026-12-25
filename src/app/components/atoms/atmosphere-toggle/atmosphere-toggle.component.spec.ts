@@ -3,6 +3,7 @@ import { ApplicationRef } from '@angular/core';
 import { AtmosphereToggleComponent } from './atmosphere-toggle.component';
 import { AtmosphereService, ATMOS_STORAGE_KEY } from '@app/services/atmosphere.service';
 import { I18nService } from '@app/services/i18n.service';
+import { GraphicsCapabilityService } from '@app/services/graphics-capability.service';
 
 describe('AtmosphereToggleComponent', () => {
   let fixture: ComponentFixture<AtmosphereToggleComponent>;
@@ -375,5 +376,83 @@ describe('AtmosphereToggleComponent (compositor-only FX)', () => {
       expect(document.querySelector<HTMLElement>(sel)!.style.display).toBe('none');
     }
     expect(document.querySelector('.atmos-sparks')?.children.length).toBe(0);
+  });
+});
+
+describe('AtmosphereToggleComponent (no hardware acceleration)', () => {
+  let fixture: ComponentFixture<AtmosphereToggleComponent>;
+  let service: AtmosphereService;
+  let startViewTransition: ReturnType<typeof vi.fn>;
+  let animateSpy: ReturnType<typeof vi.fn>;
+  let originalAnimate: typeof Element.prototype.animate | undefined;
+  let originalSVT: StartVT | undefined;
+
+  const html = () => document.documentElement;
+  const docWithVt = () => document as unknown as { startViewTransition?: unknown };
+  const button = (): HTMLButtonElement =>
+    (fixture.nativeElement as HTMLElement).querySelector('button')!;
+  const click = () => button().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    delete html().dataset['atmos'];
+    localStorage.removeItem(ATMOS_STORAGE_KEY);
+
+    // A browser still capturing the page: the callback has not run yet.
+    originalSVT = docWithVt().startViewTransition as StartVT | undefined;
+    const pending = new Promise<void>(() => undefined);
+    startViewTransition = vi.fn(() => ({ ready: pending, finished: pending }));
+    docWithVt().startViewTransition = startViewTransition;
+
+    originalAnimate = Element.prototype.animate;
+    animateSpy = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() }));
+    Element.prototype.animate = animateSpy as unknown as typeof Element.prototype.animate;
+
+    await TestBed.configureTestingModule({
+      imports: [AtmosphereToggleComponent],
+      providers: [{ provide: GraphicsCapabilityService, useValue: { accelerated: false } }],
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(AtmosphereToggleComponent);
+    service = TestBed.inject(AtmosphereService);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    fixture.destroy();
+    if (originalSVT === undefined) delete docWithVt().startViewTransition;
+    else docWithVt().startViewTransition = originalSVT;
+    if (originalAnimate) Element.prototype.animate = originalAnimate;
+    else delete (Element.prototype as Partial<Element>).animate;
+    vi.useRealTimers();
+  });
+
+  it('switches the theme within the click, without a view transition, when there is no hardware acceleration', () => {
+    click();
+
+    expect(html().dataset['atmos']).toBe('ember');
+    expect(service.atmos()).toBe('ember');
+    expect(startViewTransition).not.toHaveBeenCalled();
+  });
+
+  it('keeps the effect around the button, without the full-screen ring, when there is no hardware acceleration', () => {
+    click();
+
+    const animated = animateSpy.mock.contexts;
+    expect(animated).toContain(button());
+    expect(animated).toContain(document.querySelector('.shock-punch'));
+    expect(animated).toContain(document.querySelector('.shock-flash'));
+    expect(animated).not.toContain(document.querySelector('.shock-ring'));
+  });
+
+  it('unfreezes CSS transitions and accepts another click after an immediate switch', () => {
+    click();
+    expect(html().classList.contains('vt-live')).toBe(true);
+
+    vi.advanceTimersByTime(1000);
+    expect(html().classList.contains('vt-live')).toBe(false);
+
+    click();
+    expect(service.atmos()).toBe('nebula');
   });
 });

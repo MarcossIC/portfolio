@@ -146,7 +146,9 @@
    starts dozens of main-thread color transitions (page background, buttons,
    cards, nav) that repaint large areas on every frame of the wave, and the edge
    would show a half-interpolated wash instead of the destination theme.
-   The fallback route never sets .vt-live, so it keeps its 0.6–0.7s blends. */
+   Without hardware acceleration there is no reveal: the theme lands at once under
+   the same freeze. The fallback route never sets .vt-live, so it keeps its
+   0.6–0.7s blends. */
 .vt-live,
 .vt-live *,
 .vt-live *::before,
